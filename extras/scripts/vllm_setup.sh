@@ -1099,6 +1099,58 @@ with open(sys.argv[2], "w") as f:
 print(f"vllm: dependency closure = {len(reqs)} package(s) to install into the prefix")
 PY
 
+   # ── Add deps the resolve saw only outside the modules ─────────────
+   # The dry-run treats everything on sys.path as installed, including the
+   # interpreter's own site dirs (node OS image), the builder's user site
+   # and ${BUILD_TOOLS}. None of those exist at runtime on every node, so
+   # add any dep satisfied only there to the closure. Deps the modules
+   # provide (PYTHONPATH) and PROTECTED packages are left alone.
+   python3 - "${REPORT}" "${DEP_REQS}" "${PROTECTED_PACKAGES}" "${BUILD_TOOLS}" <<'PY'
+import json, os, site, sys
+from importlib.metadata import PackageNotFoundError, distribution, distributions
+from packaging.requirements import Requirement
+from packaging.utils import canonicalize_name
+
+def under(path, roots):
+    return any(path == r or path.startswith(r.rstrip("/") + "/") for r in roots)
+
+rep = json.load(open(sys.argv[1]))
+protected = {canonicalize_name(p) for p in sys.argv[3].split()}
+build_tools = sys.argv[4]
+modules = [p for p in os.environ.get("PYTHONPATH", "").split(":") if p and p != build_tools]
+local = [p for p in site.getsitepackages() + [site.getusersitepackages(), build_tools] if p]
+
+def from_modules(name):
+    return next(iter(distributions(name=name, path=modules)), None) is not None
+planned = {}
+for item in rep.get("install", []):
+    md = item.get("metadata", {})
+    planned[canonicalize_name(md.get("name") or "")] = md.get("requires_dist") or []
+
+extra, seen = [], set()
+todo = [r for reqs in planned.values() for r in reqs]
+while todo:
+    req = Requirement(todo.pop())
+    if req.marker and not req.marker.evaluate({"extra": ""}):
+        continue
+    key = canonicalize_name(req.name)
+    if key in seen or key in planned:
+        continue
+    seen.add(key)
+    try:
+        dist = distribution(req.name)
+    except PackageNotFoundError:
+        continue
+    loc = str(dist.locate_file(""))
+    if under(loc, local) and not from_modules(req.name) and key not in protected:
+        extra.append(f"{dist.metadata['Name']}=={dist.version}")
+    todo.extend(dist.requires or [])
+if extra:
+    with open(sys.argv[2], "a") as f:
+        f.write("\n".join(sorted(extra)) + "\n")
+    print(f"vllm: adding {len(extra)} dep(s) found only outside the modules: {' '.join(sorted(extra))}")
+PY
+
    if [ -s "${DEP_REQS}" ]; then
       echo "vllm: installing resolved deps into the prefix (--no-deps --ignore-installed; module untouched)"
       pip3 install \
