@@ -328,6 +328,16 @@ else
       fi
    fi
 
+   # ── PyPI source selection: real PyPI vs test.pypi.org ───────────
+   # ROCm 10.x+: packages migrated to real PyPI with restructured names
+   #   (hip-python metapkg, hip-python-interop, numba-hip, rocm-bindings-*).
+   # ROCm <10: test.pypi.org + git source (legacy path, unchanged).
+   ROCM_MAJOR="${ROCM_VERSION%%.*}"
+   USE_REAL_PYPI=0
+   if [[ "${ROCM_MAJOR}" =~ ^[0-9]+$ ]] && [ "${ROCM_MAJOR}" -ge 10 ]; then
+      USE_REAL_PYPI=1
+   fi
+
    if [ -f "${CACHE_FILES}/hip-python.tgz" ]; then
       echo ""
       echo "============================"
@@ -356,6 +366,53 @@ else
 
       REQUIRED_MODULES=( "${ROCM_MODULE_NAME}" )
       preflight_modules "${REQUIRED_MODULES[@]}" || exit $?
+
+      if [[ "${USE_REAL_PYPI}" = "1" ]]; then
+         # ── Real-PyPI install path (ROCm 10.x+) ──────────────────────
+         # Package names on real PyPI:
+         #   hip-python        → backward-compat metapkg (rocm-bindings-hip/core)
+         #   hip-python-interop → replaces hip-python-as-cuda
+         #   numba-hip          → proper deps on rocm-bindings-*, no per-ROCm extras
+         #   rocm-bindings-compiler → replaces rocm-llvm-python
+
+         export HIP_PYTHON_INSTALL_USE_HIP=1
+         export ROCM_HOME=${ROCM_PATH}
+         export HIPCC=${ROCM_HOME}/bin/hipcc
+         export HCC_AMDGPU_ARCH=${AMDGPU_GFXMODEL}
+
+         ${SUDO} mkdir -p $HIP_PYTHON_PATH
+         if [ -n "${SUDO}" ] && [[ "${USER}" != "root" ]]; then
+            ${SUDO} chmod a+w $HIP_PYTHON_PATH
+         fi
+         python3 -m venv hip-python-build
+         source hip-python-build/bin/activate
+         python3 -m pip install pip --upgrade
+
+         HIP_PYTHON_PIP_SPEC="${HIP_PYTHON_VERSION:-${ROCM_VERSION}.*}"
+         echo "Installing hip-python from real PyPI with spec: ${HIP_PYTHON_PIP_SPEC}"
+         echo "Installing hip-python-interop from real PyPI with spec: ${HIP_PYTHON_PIP_SPEC}"
+         python3 -m pip install --target=$HIP_PYTHON_PATH/hip-python "hip-python==${HIP_PYTHON_PIP_SPEC}" --force-reinstall --no-cache
+         python3 -m pip install --target=$HIP_PYTHON_PATH/hip-python "hip-python-interop==${HIP_PYTHON_PIP_SPEC}" --force-reinstall --no-cache
+
+         # numba-hip: install in build venv (merges numba/core + numba/hip
+         # namespaces in site-packages), then copy to install dir — same
+         # rationale as the legacy path (see comments in the else branch).
+         echo "Installing numba-hip from real PyPI"
+         python3 -m pip install numba-hip --force-reinstall --no-cache
+         _VENV_SITE="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+         ${SUDO} mkdir -p "$HIP_PYTHON_PATH/numba-hip"
+         ( cd "${_VENV_SITE}" && for _e in *; do
+              case "${_e}" in
+                 pip|pip-*|setuptools|setuptools-*|pkg_resources|wheel|wheel-*|_distutils_hack|distutils-precedence.pth|__pycache__) continue ;;
+              esac
+              ${SUDO} cp -a "${_e}" "$HIP_PYTHON_PATH/numba-hip/"
+           done )
+         unset _VENV_SITE
+         deactivate
+
+      else
+      # ── Legacy test.pypi.org + git source path (ROCm <10) ──────────
+      # Indentation of existing code preserved to minimize diff.
 
       # ── PyPI version selection: handle missing wheels for ROCM_VERSION ─
       # hip-python on test.pypi.org is published per upstream ROCm release
@@ -574,6 +631,9 @@ PY
       deactivate
       # hip-python-build venv lives under HIP_PYTHON_BUILD_DIR
       # (under /tmp) and is removed by the EXIT trap above.
+
+      fi  # USE_REAL_PYPI if/else
+
       # ── Shebang rewrite ────────────────────────────────────────────
       # pip console_script wrappers under numba-hip/bin (numba, f2py,
       # numpy-config) get baked with `#!${HIP_PYTHON_BUILD_DIR}/
@@ -703,7 +763,11 @@ PY
    # rocm-llvm-python's LLVM major is a pure-python constant (no native
    # load needed), read from the freshly installed tree.
    _wheel_llvm_major="$(PYTHONPATH="${HIP_PYTHON_PATH}/numba-hip:${HIP_PYTHON_PATH}/hip-python" \
-      python3 -c 'from rocm.llvm.config.llvm_config import LLVM_VERSION_MAJOR as m; print(m)' 2>/dev/null || true)"
+      python3 -c 'try:
+    from rocm.llvm.config.llvm_config import LLVM_VERSION_MAJOR as m
+except (ImportError, ModuleNotFoundError):
+    from rocm.bindings.llvm.config.llvm_config import LLVM_VERSION_MAJOR as m
+print(m)' 2>/dev/null || true)"
    echo "numba-hip device-JIT skew check: SDK LLVM major=${_sdk_clang_major:-unknown}, rocm-llvm-python LLVM major=${_wheel_llvm_major:-unknown}"
    if [[ "${_sdk_clang_major}" =~ ^[0-9]+$ ]] && [[ "${_wheel_llvm_major}" =~ ^[0-9]+$ ]] \
       && [ "${_sdk_clang_major}" -gt "${_wheel_llvm_major}" ]; then
@@ -773,7 +837,11 @@ PY
 
    # Provenance: which actual PyPI version we landed on. Useful for
    # therock builds where the spec ends up not matching ROCM_VERSION.
-   _HIP_PYTHON_PROVENANCE="hip-python wheel ${HIP_PYTHON_PIP_SPEC:-(unknown)} (numba-hip extras: rocm-${NUMBA_HIP_EXTRA_SUFFIX:-?})"
+   if [[ "${USE_REAL_PYPI}" = "1" ]]; then
+      _HIP_PYTHON_PROVENANCE="hip-python wheel ${HIP_PYTHON_PIP_SPEC:-(unknown)} [real PyPI] (numba-hip from PyPI)"
+   else
+      _HIP_PYTHON_PROVENANCE="hip-python wheel ${HIP_PYTHON_PIP_SPEC:-(unknown)} (numba-hip extras: rocm-${NUMBA_HIP_EXTRA_SUFFIX:-?})"
+   fi
 
    # A consumer satisfies the ROCm dependency with either the local TheRock
    # real module (rocm-new/<ver>) or its alias (rocm/<ver>): PrgEnv-amd-new
