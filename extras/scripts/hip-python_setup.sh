@@ -391,7 +391,12 @@ else
          HIP_PYTHON_PIP_SPEC="${HIP_PYTHON_VERSION:-${ROCM_VERSION}.*}"
          echo "Installing hip-python from real PyPI with spec: ${HIP_PYTHON_PIP_SPEC}"
          echo "Installing hip-python-interop from real PyPI with spec: ${HIP_PYTHON_PIP_SPEC}"
-         python3 -m pip install --target=$HIP_PYTHON_PATH/hip-python "hip-python==${HIP_PYTHON_PIP_SPEC}" --force-reinstall --no-cache
+         # On ROCm 10.x the hip-python metapackage only pulls hip+core by
+         # default; the rest is split into extras (see
+         # https://pypi.org/project/hip-python). Install all of them for
+         # parity with the pre-10.x bundled wheel, else
+         # `from hip import hipblas/hipfft/rccl/...` fails.
+         python3 -m pip install --target=$HIP_PYTHON_PATH/hip-python "hip-python[libraries,systems,compiler]==${HIP_PYTHON_PIP_SPEC}" --force-reinstall --no-cache
          python3 -m pip install --target=$HIP_PYTHON_PATH/hip-python "hip-python-interop==${HIP_PYTHON_PIP_SPEC}" --force-reinstall --no-cache
 
          # numba-hip: install in build venv (merges numba/core + numba/hip
@@ -399,6 +404,13 @@ else
          # rationale as the legacy path (see comments in the else branch).
          echo "Installing numba-hip from real PyPI"
          python3 -m pip install numba-hip --force-reinstall --no-cache
+         # numba unconditionally imports coverage and subclasses
+         # coverage.types.Tracer (only in coverage >= 7.6), yet leaves
+         # coverage optional, so a stale system coverage (<7.6) breaks
+         # `from numba import hip`. Bundle a modern one into the numba-hip
+         # tree so its prepended PYTHONPATH shadows the system copy.
+         echo "Installing coverage (>=7.6) to shadow any stale system coverage"
+         python3 -m pip install 'coverage>=7.6' --force-reinstall --no-cache
          _VENV_SITE="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
          ${SUDO} mkdir -p "$HIP_PYTHON_PATH/numba-hip"
          ( cd "${_VENV_SITE}" && for _e in *; do
@@ -616,6 +628,10 @@ PY
       # poisoning warning above): scoped to this single invocation + the
       # throwaway build venv, so nothing leaks into ~/.config/pip/pip.conf.
       python3 -m pip install --extra-index-url https://test.pypi.org/simple "numba-hip[rocm-${NUMBA_HIP_EXTRA_SUFFIX}] @ git+https://github.com/ROCm/numba-hip.git" --force-reinstall --no-cache
+      # Shadow-install a modern coverage (see note in the real-PyPI branch):
+      # a stale system coverage (<7.6) breaks `from numba import hip`.
+      echo "Installing coverage (>=7.6) to shadow any stale system coverage"
+      python3 -m pip install 'coverage>=7.6' --force-reinstall --no-cache
       _VENV_SITE="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
       ${SUDO} mkdir -p "$HIP_PYTHON_PATH/numba-hip"
       # Copy everything pip produced EXCEPT the venv's own packaging
@@ -730,52 +746,88 @@ PY
    fi
    unset _NUMBA_HIPDEVLIB
 
-   # ── numba-hip device-JIT LLVM-skew detection ────────────────────────
-   # numba-hip JIT-compiles a kernel by (1) generating the HIP device
-   # library as LLVM bitcode via AMD COMGR (which uses the ROCm SDK's
-   # LLVM) and (2) linking it IN-PROCESS with the LLVM bundled inside the
-   # rocm-llvm-python wheel. LLVM's bitcode reader is NOT forward
-   # compatible, so when the SDK's LLVM major exceeds the wheel's LLVM
-   # major the link dies with:
-   #   ValueError: ... Unknown attribute kind (NNN)
-   #     (Producer: 'LLVM<sdk>git' Reader: 'LLVM <wheel>git')
-   # Test PyPI tops out at the 7.2.2 wheel (LLVM 22) while ROCm >= 7.13 /
-   # 10.x SDKs ship LLVM 23, and there is no installable matching wheel,
-   # so device JIT simply cannot work there. The clang shim above only
-   # fixes the libclang resource-dir lookup, NOT this bitcode-reader gap.
-   #
-   # Detect the skew here and (below) record it in the modulefile as
-   # NUMBA_HIP_DEVICE_JIT_UNSUPPORTED=1 so the regression test SKIPs the
-   # kernel-execution checks instead of hard-failing. hip-python's
-   # non-JIT functionality is unaffected and its other tests still run.
-   # When the wheel LLVM catches up to the SDK (equal or newer) the skew
-   # is 0 and nothing is marked, so this self-heals with no version list.
+   # numba-hip device JIT links COMGR-generated bitcode (SDK LLVM) with the
+   # wheel's LLVM in-process; if the SDK's LLVM is too new the reader fails
+   # ("Unknown attribute kind"). The LLVM-major is an unreliable proxy
+   # (10.1.0 works, 10.2.0/10.3.0 fail, all report clang 24), so PROBE:
+   # run a minimal JIT compile+launch and classify the result. On the
+   # bitcode error, mark NUMBA_HIP_DEVICE_JIT_UNSUPPORTED=1 so the numba-hip
+   # tests SKIP instead of hard-failing. The probe needs a visible GPU; if
+   # it can't run one (INCONCLUSIVE) fall back to the LLVM-major heuristic.
    NUMBA_HIP_JIT_SKEW=0
-   _sdk_clang_major=""
-   for _cd in "${ROCM_PATH}/llvm/lib/clang"/* "${ROCM_PATH}/lib/llvm/lib/clang"/*; do
-      [ -d "${_cd}" ] || continue
-      _m="$(basename "${_cd}")"; _m="${_m%%.*}"
-      case "${_m}" in ''|*[!0-9]*) continue ;; esac
-      if [ -z "${_sdk_clang_major}" ] || [ "${_m}" -gt "${_sdk_clang_major}" ]; then
-         _sdk_clang_major="${_m}"
-      fi
-   done
-   # rocm-llvm-python's LLVM major is a pure-python constant (no native
-   # load needed), read from the freshly installed tree.
-   _wheel_llvm_major="$(PYTHONPATH="${HIP_PYTHON_PATH}/numba-hip:${HIP_PYTHON_PATH}/hip-python" \
-      python3 -c 'try:
+   echo "numba-hip device-JIT probe: attempting a minimal JIT compile+launch (needs a visible GPU)..."
+   _probe_out="$(PYTHONPATH="${HIP_PYTHON_PATH}/numba-hip:${HIP_PYTHON_PATH}/hip-python" \
+      NUMBA_HIP_USE_DEVICE_LIB_CACHE=0 ROCM_HOME="${ROCM_PATH}" ROCM_PATH="${ROCM_PATH}" \
+      python3 - <<'PY' 2>&1
+import sys
+try:
+    import numpy as np
+    from numba import hip
+    @hip.jit
+    def _k(a):
+        i = hip.grid(1)
+        if i < a.size:
+            a[i] += 1.0
+    a = hip.to_device(np.zeros(8, dtype="float32"))
+    _k[1, 8](a)                       # JIT compile + link + launch
+    from hip import hip as _rt
+    _rt.hipDeviceSynchronize()
+    _ = a.copy_to_host()
+    print("NUMBA_HIP_JIT_PROBE=OK")
+except BaseException as e:
+    m = "%s: %s" % (type(e).__name__, e)
+    low = m.lower()
+    if ("unknown attribute kind" in low
+            or "neither valid llvm bitcode" in low
+            or "llvm assembly" in low
+            or "producer:" in low):
+        print("NUMBA_HIP_JIT_PROBE=SKEW")
+    else:
+        print("NUMBA_HIP_JIT_PROBE=INCONCLUSIVE")
+    sys.stderr.write(m + "\n")
+PY
+)"
+   echo "${_probe_out}" | sed 's/^/  numba-hip JIT probe> /'
+   case "${_probe_out}" in
+      *NUMBA_HIP_JIT_PROBE=OK*)
+         echo "  -> JIT compile+launch succeeded: device JIT SUPPORTED (nothing marked)."
+         NUMBA_HIP_JIT_SKEW=0
+         ;;
+      *NUMBA_HIP_JIT_PROBE=SKEW*)
+         echo "  -> JIT hit the LLVM bitcode-reader skew: device JIT UNSUPPORTED (modulefile will mark skippable)."
+         NUMBA_HIP_JIT_SKEW=1
+         ;;
+      *)
+         # Probe could not run a kernel (no GPU, import error, ...);
+         # fall back to the conservative LLVM-major heuristic.
+         echo "  -> probe INCONCLUSIVE; falling back to the LLVM-major heuristic."
+         _sdk_clang_major=""
+         for _cd in "${ROCM_PATH}/llvm/lib/clang"/* "${ROCM_PATH}/lib/llvm/lib/clang"/*; do
+            [ -d "${_cd}" ] || continue
+            _m="$(basename "${_cd}")"; _m="${_m%%.*}"
+            case "${_m}" in ''|*[!0-9]*) continue ;; esac
+            if [ -z "${_sdk_clang_major}" ] || [ "${_m}" -gt "${_sdk_clang_major}" ]; then
+               _sdk_clang_major="${_m}"
+            fi
+         done
+         _wheel_llvm_major="$(PYTHONPATH="${HIP_PYTHON_PATH}/numba-hip:${HIP_PYTHON_PATH}/hip-python" \
+            python3 -c 'try:
     from rocm.llvm.config.llvm_config import LLVM_VERSION_MAJOR as m
 except (ImportError, ModuleNotFoundError):
     from rocm.bindings.llvm.config.llvm_config import LLVM_VERSION_MAJOR as m
 print(m)' 2>/dev/null || true)"
-   echo "numba-hip device-JIT skew check: SDK LLVM major=${_sdk_clang_major:-unknown}, rocm-llvm-python LLVM major=${_wheel_llvm_major:-unknown}"
-   if [[ "${_sdk_clang_major}" =~ ^[0-9]+$ ]] && [[ "${_wheel_llvm_major}" =~ ^[0-9]+$ ]] \
-      && [ "${_sdk_clang_major}" -gt "${_wheel_llvm_major}" ]; then
-      NUMBA_HIP_JIT_SKEW=1
-      echo "  -> SDK LLVM (${_sdk_clang_major}) is newer than rocm-llvm-python LLVM (${_wheel_llvm_major}):"
-      echo "     numba-hip device JIT is UNSUPPORTED on this SDK; modulefile will mark it skippable."
-   fi
-   unset _cd _m _sdk_clang_major _wheel_llvm_major
+         echo "     heuristic: SDK LLVM major=${_sdk_clang_major:-unknown}, wheel LLVM major=${_wheel_llvm_major:-unknown}"
+         if [[ "${_sdk_clang_major}" =~ ^[0-9]+$ ]] && ! [[ "${_wheel_llvm_major}" =~ ^[0-9]+$ ]]; then
+            NUMBA_HIP_JIT_SKEW=1
+            echo "     wheel LLVM undetermined -> defaulting to UNSUPPORTED (safe)."
+         elif [[ "${_sdk_clang_major}" =~ ^[0-9]+$ ]] && [[ "${_wheel_llvm_major}" =~ ^[0-9]+$ ]] \
+              && [ "${_sdk_clang_major}" -gt "${_wheel_llvm_major}" ]; then
+            NUMBA_HIP_JIT_SKEW=1
+            echo "     SDK LLVM (${_sdk_clang_major}) > wheel LLVM (${_wheel_llvm_major}) -> UNSUPPORTED."
+         fi
+         unset _cd _m _sdk_clang_major _wheel_llvm_major
+         ;;
+   esac
 
    # Create a module file for hip-python
    #
