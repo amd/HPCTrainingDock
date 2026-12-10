@@ -99,7 +99,9 @@ USE_CACHE_BUILD=1
 # --ucx-rocm-patch: apply the PR openucx/ucx#11887 source fix (bistro ROCm
 #   memory hooks) to the UCX build. This is the real fix, meant for testing
 #   toward upstream / next-ROCm inclusion. auto (default) = apply on the
-#   affected ROCm range (>=10.1 / AFAR>=24) when UCX is the validated 1.19.1;
+#   affected ROCm range (>=10.1 / AFAR>=24) when UCX is one of the releases the
+#   patch is validated against (1.19.1, 1.21.1, 1.22.0 -- 1.23.0 is excluded
+#   because it ships its own bistro ROCm hooks);
 #   1 = force apply; 0 = never.
 # --ucx-cma-workaround: the OLD UCX_TLS=^cma env workaround (removes the CMA
 #   transport -> xpmem). Superseded by the patch, so OFF by default; kept as a
@@ -107,14 +109,14 @@ USE_CACHE_BUILD=1
 #   MI300A-hardware gate.
 UCX_ROCM_PATCH=auto
 UCX_CMA_WORKAROUND=0
-UCX_VERSION=1.19.1
-UCX_MD5CHECKSUM=684414d2fcb96ded0cbaad33d88ea56d
-UCC_VERSION=1.6.0
-UCC_MD5CHECKSUM=b339803d144b9d66669b0eaedf6ac208
+UCX_VERSION=1.22.0
+UCX_MD5CHECKSUM=e75a50842b5bbc55048762882b490db7
+UCC_VERSION=1.9.0
+UCC_MD5CHECKSUM=5371e2684eed07c6ad70a8a8dad2d896
 XPMEM_VERSION=2.7.4
 XPMEM_MD5CHECKSUM=fba34a0af58ab0c722d3b28fc08c2800
-OPENMPI_VERSION=5.0.10
-OPENMPI_MD5CHECKSUM=157481649ad73ec78dbb669e7e9f159b
+OPENMPI_VERSION=5.0.11
+OPENMPI_MD5CHECKSUM=284035e88115c3da0f9812ce1141232f
 C_COMPILER=gcc
 CXX_COMPILER=g++
 FC_COMPILER=amdflang
@@ -898,7 +900,8 @@ case "${UCX_ROCM_PATCH}" in
    1) APPLY_UCX_ROCM_PATCH=1 ;;
    0) APPLY_UCX_ROCM_PATCH=0 ;;
    *) # auto: affected ROCm range AND the UCX release the patch was validated on
-      if [ "${_ucx_cma_version_hit}" -eq 1 ] && [ "${UCX_VERSION}" = "1.19.1" ]; then
+      if [ "${_ucx_cma_version_hit}" -eq 1 ] && \
+         [[ "${UCX_VERSION}" =~ ^(1\.19\.1|1\.21\.1|1\.22\.0)$ ]]; then
          APPLY_UCX_ROCM_PATCH=1
       fi
       ;;
@@ -1973,7 +1976,7 @@ else
       fi
 
       # ── UCC --with-rocm-arch selection ─────────────────────────────────
-      # UCC 1.6.0's `all-arch-no-native` set is hardcoded in
+      # UCC's `all-arch-no-native` set (1.6.0 through 1.9.0) is hardcoded in
       # config/m4/rocm.m4 as
       #   gfx908 gfx90a gfx942 gfx950 gfx1030 gfx1100 gfx1101 gfx1102
       #   gfx1200 gfx1201
@@ -2010,7 +2013,7 @@ else
       # instead of the legacy unquoted-string form, which would
       # word-split on the spaces and pass orphan --offload-arch=...
       # tokens to configure.
-      if [[ "${ROCM_VERSION}" == 7* || "${ROCM_PATH}" == *therock* ]]; then
+      if [[ "${ROCM_VERSION}" == 7* || "${ROCM_VERSION}" == 1[0-9]* || "${ROCM_PATH}" == *therock* ]]; then
          UCC_ROCM_ARCH_ARG="--with-rocm-arch=all-arch-no-native"
       else
          UCC_ROCM_ARCH_ARG="--with-rocm-arch=--offload-arch=gfx908 --offload-arch=gfx90a --offload-arch=gfx942 --offload-arch=gfx1030 --offload-arch=gfx1100 --offload-arch=gfx1101 --offload-arch=gfx1102 --offload-arch=gfx1200 --offload-arch=gfx1201"
