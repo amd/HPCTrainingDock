@@ -1,5 +1,63 @@
 #!/bin/bash
 
+# ----------------------------------------------------------------------------
+# ensure_os_packages PKG... -- make sure OS packages are present.
+#
+# dpkg-query decides whether apt is needed at all, so a host that already has
+# the prerequisites skips apt entirely, even when the caller holds sudo. If a
+# package is genuinely missing and this process cannot elevate, stop here and
+# name the exact command an administrator has to run, instead of failing later
+# with a compile or link error that does not say what is actually wrong.
+#
+# Defined inline on purpose: these setup scripts are meant to stay usable on
+# their own, detached from the rest of the repository.
+# ----------------------------------------------------------------------------
+ensure_os_packages() {
+   local pkg
+   local -a missing=()
+   for pkg in "$@"; do
+      [ -n "${pkg}" ] || continue
+      if command -v dpkg-query >/dev/null 2>&1; then
+         dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null \
+            | grep -q '^install ok installed$' || missing+=("${pkg}")
+      elif command -v rpm >/dev/null 2>&1; then
+         rpm -q "${pkg}" >/dev/null 2>&1 || missing+=("${pkg}")
+      fi
+   done
+   [ "${#missing[@]}" -eq 0 ] && return 0
+
+   local elevate=""
+   if [ "${EUID:-$(id -u)}" -ne 0 ]; then
+      if sudo -n true 2>/dev/null; then
+         elevate="sudo"
+      else
+         {
+            echo ""
+            echo "ERROR: $(basename "${0}") requires OS packages that are not installed:"
+            printf '         %s\n' "${missing[@]}"
+            echo ""
+            echo "       This account cannot install them here (no passwordless sudo)."
+            echo "       Ask a system administrator to run:"
+            echo ""
+            if command -v dpkg-query >/dev/null 2>&1; then
+               echo "         sudo apt-get install -y ${missing[*]}"
+            else
+               echo "         sudo yum install -y ${missing[*]}"
+            fi
+            echo ""
+         } >&2
+         exit 1
+      fi
+   fi
+
+   if command -v dpkg-query >/dev/null 2>&1; then
+      ${elevate} apt-get -q -y update
+      ${elevate} DEBIAN_FRONTEND=noninteractive apt-get install -q -y "${missing[@]}"
+   else
+      ${elevate} yum install -y "${missing[@]}"
+   fi
+}
+
 # Autodetect defaults
 DISTRO=`cat /etc/os-release | grep '^NAME' | sed -e 's/NAME="//' -e 's/"$//' | tr '[:upper:]' '[:lower:]' `
 DISTRO_VERSION=`cat /etc/os-release | grep '^VERSION_ID' | sed -e 's/VERSION_ID="//' -e 's/"$//' | tr '[:upper:]' '[:lower:]' `
@@ -44,13 +102,13 @@ if [ "${DISTRO}" = "ubuntu" ]; then
    fi
    ${PKG_SUDO} apt-get -q -y update
    ${PKG_SUDO} apt-get dist-upgrade -y
-   ${PKG_SUDO} DEBIAN_FRONTEND=noninteractive apt-get install -q -y build-essential cmake libnuma1 wget gnupg2 m4 bash-completion git-core autoconf libtool autotools-dev \
+   ensure_os_packages build-essential cmake libnuma1 wget gnupg2 m4 bash-completion git-core autoconf libtool autotools-dev \
       lsb-release libpapi-dev libpfm4-dev libudev1 rpm librpm-dev curl apt-utils vim tmux rsync ${SUDO} \
       bison flex texinfo libnuma-dev pkg-config libibverbs-dev rdmacm-utils ssh locales gpg ca-certificates \
       gcc g++ gfortran ninja-build libtbb-dev nano ccache
 
 # Install python packages
-   ${PKG_SUDO} DEBIAN_FRONTEND=noninteractive apt-get install -q -y python3-pip python3-dev python3-venv
+   ensure_os_packages python3-pip python3-dev python3-venv
 
    # Profiler-GUI runtime deps (see MPI-examples/cg-solver-example/docs/PROFILER_ISSUES.md
    # §2.1/§2.3). Placed in the base OS layer so they land in the runtime image, not just a
@@ -58,7 +116,7 @@ if [ "${DISTRO}" = "ubuntu" ]; then
    # libturbojpeg.so.0 (fixes TurboVNC's Xvnc); xvfb + libxcb-cursor0 let CubeGUI (Qt/xcb)
    # render on a headless node so screenshots can be scripted. NB: on Ubuntu 24.04 the
    # runtime TurboJPEG package is 'libturbojpeg' (not the Debian-era 'libturbojpeg0').
-   ${PKG_SUDO} DEBIAN_FRONTEND=noninteractive apt-get install -q -y \
+   ensure_os_packages \
       default-jre libturbojpeg xvfb libxcb-cursor0
 
    ${SUDO} localedef -i en_US -c -f UTF-8 -A /usr/share/locale/locale.alias en_US.UTF-8

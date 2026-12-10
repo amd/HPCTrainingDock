@@ -1,4 +1,62 @@
 #!/bin/bash
+
+# ----------------------------------------------------------------------------
+# ensure_os_packages PKG... -- make sure OS packages are present.
+#
+# dpkg-query decides whether apt is needed at all, so a host that already has
+# the prerequisites skips apt entirely, even when the caller holds sudo. If a
+# package is genuinely missing and this process cannot elevate, stop here and
+# name the exact command an administrator has to run, instead of failing later
+# with a compile or link error that does not say what is actually wrong.
+#
+# Defined inline on purpose: these setup scripts are meant to stay usable on
+# their own, detached from the rest of the repository.
+# ----------------------------------------------------------------------------
+ensure_os_packages() {
+   local pkg
+   local -a missing=()
+   for pkg in "$@"; do
+      [ -n "${pkg}" ] || continue
+      if command -v dpkg-query >/dev/null 2>&1; then
+         dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null \
+            | grep -q '^install ok installed$' || missing+=("${pkg}")
+      elif command -v rpm >/dev/null 2>&1; then
+         rpm -q "${pkg}" >/dev/null 2>&1 || missing+=("${pkg}")
+      fi
+   done
+   [ "${#missing[@]}" -eq 0 ] && return 0
+
+   local elevate=""
+   if [ "${EUID:-$(id -u)}" -ne 0 ]; then
+      if sudo -n true 2>/dev/null; then
+         elevate="sudo"
+      else
+         {
+            echo ""
+            echo "ERROR: $(basename "${0}") requires OS packages that are not installed:"
+            printf '         %s\n' "${missing[@]}"
+            echo ""
+            echo "       This account cannot install them here (no passwordless sudo)."
+            echo "       Ask a system administrator to run:"
+            echo ""
+            if command -v dpkg-query >/dev/null 2>&1; then
+               echo "         sudo apt-get install -y ${missing[*]}"
+            else
+               echo "         sudo yum install -y ${missing[*]}"
+            fi
+            echo ""
+         } >&2
+         exit 1
+      fi
+   fi
+
+   if command -v dpkg-query >/dev/null 2>&1; then
+      ${elevate} apt-get -q -y update
+      ${elevate} DEBIAN_FRONTEND=noninteractive apt-get install -q -y "${missing[@]}"
+   else
+      ${elevate} yum install -y "${missing[@]}"
+   fi
+}
 #
 # hipblaslt_patch_setup.sh
 # ------------------------
@@ -190,7 +248,7 @@ echo "=================================="
 if ! python3 -c 'import msgpack' 2>/dev/null; then
    echo "[hipblaslt_patch] installing python3-msgpack (apt) ..."
    if [ "${DISTRO}" = "ubuntu" ]; then
-      ${PKG_SUDO} DEBIAN_FRONTEND=noninteractive apt-get install -q -y python3-msgpack
+      ensure_os_packages python3-msgpack
    else
       send-error "msgpack not available for python3 and don't know how to install it on ${DISTRO}"
    fi

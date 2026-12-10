@@ -1,5 +1,63 @@
 #!/bin/bash
 
+# ----------------------------------------------------------------------------
+# ensure_os_packages PKG... -- make sure OS packages are present.
+#
+# dpkg-query decides whether apt is needed at all, so a host that already has
+# the prerequisites skips apt entirely, even when the caller holds sudo. If a
+# package is genuinely missing and this process cannot elevate, stop here and
+# name the exact command an administrator has to run, instead of failing later
+# with a compile or link error that does not say what is actually wrong.
+#
+# Defined inline on purpose: these setup scripts are meant to stay usable on
+# their own, detached from the rest of the repository.
+# ----------------------------------------------------------------------------
+ensure_os_packages() {
+   local pkg
+   local -a missing=()
+   for pkg in "$@"; do
+      [ -n "${pkg}" ] || continue
+      if command -v dpkg-query >/dev/null 2>&1; then
+         dpkg-query -W -f='${Status}' "${pkg}" 2>/dev/null \
+            | grep -q '^install ok installed$' || missing+=("${pkg}")
+      elif command -v rpm >/dev/null 2>&1; then
+         rpm -q "${pkg}" >/dev/null 2>&1 || missing+=("${pkg}")
+      fi
+   done
+   [ "${#missing[@]}" -eq 0 ] && return 0
+
+   local elevate=""
+   if [ "${EUID:-$(id -u)}" -ne 0 ]; then
+      if sudo -n true 2>/dev/null; then
+         elevate="sudo"
+      else
+         {
+            echo ""
+            echo "ERROR: $(basename "${0}") requires OS packages that are not installed:"
+            printf '         %s\n' "${missing[@]}"
+            echo ""
+            echo "       This account cannot install them here (no passwordless sudo)."
+            echo "       Ask a system administrator to run:"
+            echo ""
+            if command -v dpkg-query >/dev/null 2>&1; then
+               echo "         sudo apt-get install -y ${missing[*]}"
+            else
+               echo "         sudo yum install -y ${missing[*]}"
+            fi
+            echo ""
+         } >&2
+         exit 1
+      fi
+   fi
+
+   if command -v dpkg-query >/dev/null 2>&1; then
+      ${elevate} apt-get -q -y update
+      ${elevate} DEBIAN_FRONTEND=noninteractive apt-get install -q -y "${missing[@]}"
+   else
+      ${elevate} yum install -y "${missing[@]}"
+   fi
+}
+
 # Capture this script's absolute path BEFORE any cd, so the inline
 # git-provenance block lower down can resolve the script in the repo
 # even after the build has cd'd into a temp dir. (BASH_SOURCE[0] is
@@ -635,11 +693,10 @@ if [ "${DISTRO}" = "ubuntu" ]; then
    echo "Install of libpmix-dev libhwloc-dev libevent-dev libfuse3-dev librdmacm-dev libtcmalloc-minimal4 doxygen packages"
    if [[ "${DRY_RUN}" == "0" ]]; then
       # these are for openmpi :  libpmix-dev  libhwloc-dev  libevent-dev
-      ${PKG_SUDO} apt-get update
-      ${PKG_SUDO} apt-get install -y libpmix-dev libhwloc-dev libevent-dev \
+      ensure_os_packages libpmix-dev libhwloc-dev libevent-dev \
          libfuse3-dev librdmacm-dev libtcmalloc-minimal4 doxygen
       if [ "${IS_DOCKER}" != "1" ]; then
-         ${PKG_SUDO} apt-get install -y linux-headers-$(uname -r)
+         ensure_os_packages linux-headers-$(uname -r)
       fi
    fi
 elif [[ "${RHEL_COMPATIBLE}" == 1 ]]; then
