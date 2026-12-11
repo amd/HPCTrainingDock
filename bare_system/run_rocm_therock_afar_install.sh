@@ -147,9 +147,15 @@ PATCHES_LOG=""
 # user-writable, e.g. a $HOME install on a login node), 1 = force sudo-free,
 # 0 = force the root-owned /nfsapps behavior. SUDO is derived below.
 : ${NO_SUDO:=""}
-# CRAY_SYSTEM: "" = auto-detect a Cray PE host, 1 = force classic Tcl
-# modulefiles instead of Lmod .lua. Mirrors rocm/scripts/rocm_setup.sh.
+# CRAY_SYSTEM: "" = auto-detect a Cray PE host, 1 = this IS a Cray PE host, so
+# also emit the PrgEnv-amd-new ecosystem. Mirrors rocm/scripts/rocm_setup.sh.
 : ${CRAY_SYSTEM:=""}
+# TCL_MODULE: modulefile FLAVOR, independent of whether this is a Cray box.
+# 1 = classic Tcl modulefiles (extensionless), 0 = Lmod .lua. "" = follow
+# CRAY_SYSTEM, which keeps --cray-modules meaning exactly what it always did.
+# A plain Environment Modules site needs Tcl but must never enter the PrgEnv
+# code path; see run_rocm_therock_install.sh for the full rationale.
+: ${TCL_MODULE:=""}
 # BUILD_MPICH_WRAPPERS: 1 = build+emit the from-source AMD-LLVM MPICH wrappers
 # PrgEnv-amd-new auto-loads (amdflang cannot read cray-mpich's mpi.mod); 0 =
 # skip. Cray-only (no-op off-Cray). Override with --build-mpich-wrappers.
@@ -252,6 +258,7 @@ while [[ $# -gt 0 ]]; do
       "--mpi-family")           shift; MPI_FAMILY=${1};          reset-last ;;
       "--no-sudo")              shift; NO_SUDO=${1};              reset-last ;;
       "--cray-modules")         CRAY_SYSTEM=1;                    reset-last ;;
+      "--tcl-module")           shift; TCL_MODULE=${1};           reset-last ;;
       "--local-tarball")        shift; LOCAL_TARBALL_INPUT=${1};  reset-last ;;
       "--stage-only")           shift; STAGE_ONLY_DIR=${1};       reset-last ;;
       "--pe-version")           shift; PE_VERSION=${1};           reset-last ;;
@@ -421,7 +428,11 @@ if [ -z "${CRAY_SYSTEM}" ]; then
       CRAY_SYSTEM=0
    fi
 fi
-echo "[therock-afar] NO_SUDO=${NO_SUDO}  CRAY_SYSTEM=${CRAY_SYSTEM}  (sudo='${SUDO}')"
+# Modulefile flavor follows CRAY_SYSTEM unless --tcl-module said otherwise.
+[ -z "${TCL_MODULE}" ] && TCL_MODULE="${CRAY_SYSTEM}"
+# Exported so the sourced leaf_modulefile_helpers.sh emitters see it.
+export TCL_MODULE
+echo "[therock-afar] NO_SUDO=${NO_SUDO}  CRAY_SYSTEM=${CRAY_SYSTEM}  TCL_MODULE=${TCL_MODULE}  (sudo='${SUDO}')"
 
 # ---------------- Defensive remount of /nfsapps as rw -----------------
 # /etc/exports.d/nfsapps_sh5_rw.exports grants rw to sh5 admin nodes, but the
@@ -482,7 +493,7 @@ if [[ "${MODULES_ONLY}" == "1" ]]; then
       echo "       ${INSTALL_DIR}/.info/version" >&2
       exit 1
    fi
-   if [ "${CRAY_SYSTEM}" = "1" ]; then
+   if [ "${TCL_MODULE}" = "1" ]; then
       MODULE_FILE="${MODULE_DIR}/afar-${THEROCK_AFAR_RELEASE}-${ROCM_NUMERIC}"
    else
       MODULE_FILE="${MODULE_DIR}/afar-${THEROCK_AFAR_RELEASE}-${ROCM_NUMERIC}.lua"
@@ -874,7 +885,7 @@ fi
 # Finalize MODULE_FILE now that ROCM_NUMERIC is known. INSTALL_DIR was
 # set at the top of the script (keyed on THEROCK_AFAR_RELEASE, not on
 # ROCM_NUMERIC) per the unified flang-site naming.
-if [ "${CRAY_SYSTEM}" = "1" ]; then
+if [ "${TCL_MODULE}" = "1" ]; then
    MODULE_FILE="${MODULE_DIR}/afar-${THEROCK_AFAR_RELEASE}-${ROCM_NUMERIC}"
 else
    MODULE_FILE="${MODULE_DIR}/afar-${THEROCK_AFAR_RELEASE}-${ROCM_NUMERIC}.lua"
@@ -994,8 +1005,8 @@ else
    HIPCC_LUA_LINES="-- host GCC install dir not detected -- HIPCC_*_FLAGS_APPEND intentionally unset"
 fi
 
-if [ "${CRAY_SYSTEM}" = "1" ]; then
-# ---- Cray Tcl modulefile (classic environment-modules) ----
+if [ "${TCL_MODULE}" = "1" ]; then
+# ---- classic Tcl modulefile (environment-modules) ----
 ${SUDO} tee "${MODULE_FILE}" >/dev/null <<EOF
 #%Module
 #
@@ -1105,15 +1116,19 @@ emit_rocm_pc "${INSTALL_DIR}" "${ROCM_NUMERIC}"
 
 if [ "${CRAY_SYSTEM}" = "1" ]; then
    # Resolve the stock PrgEnv-amd version to wrap (override: --pe-version).
+   # Both probes end in `|| true`: under `set -eo pipefail` a non-matching
+   # grep makes the whole pipeline exit 1, the assignment inherits that
+   # status, and set -e kills the script -- before the `-z` check below can
+   # report the miss. See run_rocm_therock_install.sh for the full rationale.
    if [ -z "${PE_VERSION}" ]; then
       if [ -d /opt/cray/pe/modulefiles/PrgEnv-amd ]; then
          PE_VERSION=$(ls -1 /opt/cray/pe/modulefiles/PrgEnv-amd 2>/dev/null \
-                      | grep -E '^[0-9]+\.' | sort -V | tail -n1)
+                      | grep -E '^[0-9]+\.' | sort -V | tail -n1 || true)
       fi
       if [ -z "${PE_VERSION}" ] && command -v module >/dev/null 2>&1; then
          PE_VERSION=$(module -t avail PrgEnv-amd 2>&1 \
                       | grep -oE 'PrgEnv-amd/[0-9][^ ]*' \
-                      | sed 's#PrgEnv-amd/##' | sort -V | tail -n1)
+                      | sed 's#PrgEnv-amd/##' | sort -V | tail -n1 || true)
       fi
    fi
    if [ -z "${PE_VERSION}" ]; then

@@ -144,7 +144,29 @@ for f in "${targets[@]}"; do
 
     ${SUDO} cp -a "$f" "$f.bak-l2guard-${STAMP}" || die "backup failed for ${f}"
     [ $has_l1 -eq 1 ] && { strip_l1 "$f"; echo "  - removed legacy Layer-1 shim: ${b}"; }
-    if [ $has_l2 -eq 0 ]; then
+    # Modulefile flavor: a classic Tcl modulefile opens with the #%Module
+    # magic cookie. Appending Lua to one leaves a file Environment Modules
+    # cannot parse, which breaks `module load rocm/<ver>` outright -- so emit
+    # the same three unsetenv directives in the syntax the file is written in.
+    if [ $has_l2 -eq 0 ] && ${SUDO} head -n1 "$f" 2>/dev/null | grep -q '^#%Module'; then
+        ${SUDO} tee -a "$f" >/dev/null <<EOF
+
+# ${MARK} (beta-mode block only, added ${STAMP}): the PC-sampling/SPM/ATT beta HW
+# modes hard-reset MI300A even single-session and on any ROCm line (7.2.4
+# included), so they are stripped at module load.
+# The rocprofiler-sdk tool interposer (librocprof_guard.so) that used to
+# SERIALIZE concurrent profiling sessions node-wide is deliberately NOT wired
+# in: that serialization was retired 2026-09-30 after the ROCm 10.0 fix.
+# Re-enable serialization by adding back:
+#   prepend-path ROCP_TOOL_LIBRARIES ${SO}
+# Src/tests: /shared/rocm-sweep/rocm10-guard-layer2 .
+# Revert: restore ${f}.bak-l2guard-${STAMP}.
+unsetenv ROCPROFILER_PC_SAMPLING_BETA_ENABLED
+unsetenv ROCPROFILER_SPM_BETA_ENABLED
+unsetenv ROCPROF_ATT_LIBRARY_PATH
+EOF
+        echo "  + wired Layer-2 (Tcl): ${b}"
+    elif [ $has_l2 -eq 0 ]; then
         ${SUDO} tee -a "$f" >/dev/null <<EOF
 
 -- ${MARK} (beta-mode block only, added ${STAMP}): the PC-sampling/SPM/ATT beta HW

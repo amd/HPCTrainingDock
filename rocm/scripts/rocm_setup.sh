@@ -1348,6 +1348,35 @@ case "${ROCM_VERSION}" in
       ;;
 esac
 
+# RCCL LL-protocol correctness guard, gated to the ROCm 10.1 line (release and
+# its nightlies). Multi-node all_reduce silently returns wrong data whenever the
+# tuner picks the Tree algorithm with the LL protocol, which it does for every
+# buffer from 2 KB to 512 KB: whole aligned 512-byte chunks come back without one
+# peer node's contribution and nothing raises an error, so a check that inspects
+# only element zero sees a clean result. The cause is a compiler regression, not
+# an RCCL source change -- 10.1's Clang 24 splits the 128-bit nontemporal poll
+# load in RCCL's readLLFinish into plain dwords and drops the nontemporal bit, so
+# the data consumed was loaded in an earlier iteration than the flags that
+# validated it (ROCM-31751). The cross-node symptom is ROCM-33688, fixVersion
+# 10.2.0, which is why the gate stops at the 10.1 line. Only all_reduce is
+# affected and only across nodes; Ring+LL is clean because readLLFinish runs only
+# for the second and later receive peer, which only Tree has. AMD's 10.1.0
+# release note scopes this to gfx950, but it reproduces on gfx942 across nodes.
+# Dropping LL is not a performance trade: 2-32 KB all_reduce is also ~55x faster
+# without it. pushenv (not setenv) so an unload restores whatever the user had;
+# to opt out for a session, export NCCL_PROTO AFTER the module load. The Cray Tcl
+# base module deliberately gets no equivalent: pushenv needs Environment Modules
+# 4.0+, which is not guaranteed on the Cray PE systems this branch targets.
+# Verify with the HPCTrainingExamples test
+# tests/pytorch_rccl_multinode_allreduce_regression.sh, which needs an
+# allocation of at least two nodes.
+NCCL_PROTO_LUA=""
+case "${ROCM_VERSION}" in
+   10.1.0|10.1.0a[0-9]*)
+      NCCL_PROTO_LUA='pushenv("NCCL_PROTO", "LL128,Simple")'
+      ;;
+esac
+
 if [[ "${CRAY_SYSTEM}" == 1 ]]; then
 # ---- Cray base 'rocm' module (Tcl), modeled on /opt/modulefiles/rocm/<v> ----
 # AMD_CURPATH uses the container-form /opt/rocm-<v> placeholder; run_rocm_build.sh
@@ -1502,6 +1531,7 @@ cat <<-EOF | ${SUDO} tee ${MODULE_PATH}/${ROCM_VERSION}.lua
 	prepend_path("PATH", pathJoin(base, "bin"))
 	prepend_path("INCLUDE", pathJoin(base, "include"))
 	${ROCPROFILER_SDK_LIBPATH_LUA}
+	${NCCL_PROTO_LUA}
 	setenv("HSA_NO_SCRATCH_RECLAIM","1")
 	setenv("HIPCC_COMPILE_FLAGS_APPEND","--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/${GCC_BASE_VERSION}")
 	setenv("HIPCC_LINK_FLAGS_APPEND","--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/${GCC_BASE_VERSION}")
@@ -1544,6 +1574,7 @@ cat <<-EOF | ${SUDO} tee ${MODULE_PATH}/${ROCM_VERSION}.lua
 	prepend_path("PATH", pathJoin(base, "bin"))
 	prepend_path("INCLUDE", pathJoin(base, "include"))
 	${ROCPROFILER_SDK_LIBPATH_LUA}
+	${NCCL_PROTO_LUA}
 	${HSA_SCRATCH_LUA}
 	prepend_path("MODULEPATH", pathJoin(mbase, "rocm-${ROCM_VERSION}"))
 	prepend_path("MODULEPATH", pathJoin(mbase, "rocmplus-${ROCM_VERSION}"))

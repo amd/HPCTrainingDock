@@ -127,10 +127,17 @@ LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$
 # user-writable, e.g. a $HOME install on a login node), 1 = force sudo-free,
 # 0 = force the root-owned /nfsapps behavior. SUDO is derived from it below.
 : ${NO_SUDO:=""}
-# CRAY_SYSTEM: "" = auto-detect a Cray PE host, 1 = force Cray-style Tcl
-# modulefiles instead of Lmod .lua (the classic Tcl `module` on Cray PE login
-# nodes cannot read .lua). Mirrors rocm/scripts/rocm_setup.sh.
+# CRAY_SYSTEM: "" = auto-detect a Cray PE host, 1 = this IS a Cray PE host, so
+# also emit the PrgEnv-amd-new ecosystem (Phase 5c). Mirrors
+# rocm/scripts/rocm_setup.sh.
 : ${CRAY_SYSTEM:=""}
+# TCL_MODULE: modulefile FLAVOR, independent of whether this is a Cray box.
+# 1 = classic Tcl modulefiles (extensionless), 0 = Lmod .lua. "" = follow
+# CRAY_SYSTEM, which keeps --cray-modules meaning exactly what it always did.
+# Split out because Tcl-vs-Lua and Cray-vs-not are different questions: a
+# plain Environment Modules site (no Cray PE) needs Tcl modulefiles but must
+# never enter the PrgEnv code path.
+: ${TCL_MODULE:=""}
 # PE_VERSION: the stock PrgEnv-amd version that the generated
 # PrgEnv-amd-new/<pe>-<rocm> module wraps. "" = auto-detect on a Cray box
 # (highest PrgEnv-amd/<ver> available); override with --pe-version.
@@ -209,6 +216,11 @@ Usage: $0 [opts]
   --cray-modules                force Cray-style classic Tcl modulefiles +
                                 the PrgEnv-amd-new ecosystem (auto-detected on
                                 Cray PE hosts otherwise)
+  --tcl-module [ 0|1 ]          modulefile flavor ONLY: 1 = classic Tcl
+                                (extensionless), 0 = Lmod .lua. Unset follows
+                                --cray-modules. Use this on a non-Cray site
+                                running Environment Modules, where .lua is
+                                unreadable but the PrgEnv ecosystem is wrong.
   --pe-version VER              stock PrgEnv-amd version the generated
                                 PrgEnv-amd-new/<pe>-<rocm> wraps (Cray only).
                                 Default: auto-detect the highest PrgEnv-amd.
@@ -244,6 +256,7 @@ while [[ $# -gt 0 ]]; do
       "--skip-patches")         shift; SKIP_PATCHES=${1};         reset-last ;;
       "--no-sudo")              shift; NO_SUDO=${1};              reset-last ;;
       "--cray-modules")         CRAY_SYSTEM=1;                    reset-last ;;
+      "--tcl-module")           shift; TCL_MODULE=${1};           reset-last ;;
       "--local-tarball")        shift; LOCAL_TARBALL_INPUT=${1};  reset-last ;;
       "--stage-only")           shift; STAGE_ONLY_DIR=${1};       reset-last ;;
       "--pe-version")           shift; PE_VERSION=${1};           reset-last ;;
@@ -400,12 +413,16 @@ if [ -z "${CRAY_SYSTEM}" ]; then
       CRAY_SYSTEM=0
    fi
 fi
-echo "[therock] NO_SUDO=${NO_SUDO}  CRAY_SYSTEM=${CRAY_SYSTEM}  (sudo='${SUDO}')"
+# Modulefile flavor follows CRAY_SYSTEM unless --tcl-module said otherwise.
+[ -z "${TCL_MODULE}" ] && TCL_MODULE="${CRAY_SYSTEM}"
+# Exported so the sourced leaf_modulefile_helpers.sh emitters see it.
+export TCL_MODULE
+echo "[therock] NO_SUDO=${NO_SUDO}  CRAY_SYSTEM=${CRAY_SYSTEM}  TCL_MODULE=${TCL_MODULE}  (sudo='${SUDO}')"
 
-# Cray uses classic Tcl modulefiles (extensionless); Lmod uses .lua.
+# Tcl modulefiles are extensionless; Lmod uses .lua.
 # MODULE_FILE itself is finalized once ROCM_NUMERIC is known (numeric
 # basename); here we only record the flavor extension.
-if [ "${CRAY_SYSTEM}" = "1" ]; then
+if [ "${TCL_MODULE}" = "1" ]; then
    MODULE_EXT=""
 else
    MODULE_EXT=".lua"
@@ -845,8 +862,8 @@ else
    HIPCC_LUA_LINES="-- host GCC install dir not detected -- HIPCC_*_FLAGS_APPEND intentionally unset"
 fi
 
-if [ "${CRAY_SYSTEM}" = "1" ]; then
-# ---- Cray Tcl modulefile (classic environment-modules) ----
+if [ "${TCL_MODULE}" = "1" ]; then
+# ---- classic Tcl modulefile (environment-modules) ----
 ${SUDO} tee "${MODULE_FILE}" >/dev/null <<EOF
 #%Module
 #
@@ -968,15 +985,21 @@ emit_rocm_pc "${INSTALL_DIR}" "${ROCM_NUMERIC}"
 
 if [ "${CRAY_SYSTEM}" = "1" ]; then
    # Resolve the stock PrgEnv-amd version to wrap (override: --pe-version).
+   # Both probes end in `|| true`: under `set -eo pipefail` a non-matching
+   # grep makes the whole pipeline exit 1, the assignment inherits that
+   # status, and set -e kills the script -- before the `-z` check below can
+   # report the miss. That is a hard install failure (and a fail-cleanup of a
+   # complete tree) on any non-Cray host that HAS a module command but no
+   # PrgEnv-amd, which is exactly what --tcl-module exists to support.
    if [ -z "${PE_VERSION}" ]; then
       if [ -d /opt/cray/pe/modulefiles/PrgEnv-amd ]; then
          PE_VERSION=$(ls -1 /opt/cray/pe/modulefiles/PrgEnv-amd 2>/dev/null \
-                      | grep -E '^[0-9]+\.' | sort -V | tail -n1)
+                      | grep -E '^[0-9]+\.' | sort -V | tail -n1 || true)
       fi
       if [ -z "${PE_VERSION}" ] && command -v module >/dev/null 2>&1; then
          PE_VERSION=$(module -t avail PrgEnv-amd 2>&1 \
                       | grep -oE 'PrgEnv-amd/[0-9][^ ]*' \
-                      | sed 's#PrgEnv-amd/##' | sort -V | tail -n1)
+                      | sed 's#PrgEnv-amd/##' | sort -V | tail -n1 || true)
       fi
    fi
    if [ -z "${PE_VERSION}" ]; then

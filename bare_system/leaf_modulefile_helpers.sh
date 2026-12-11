@@ -72,7 +72,9 @@ emit_per_package_modulefiles() {
    # these globals are visible). Defaults keep the original root-owned .lua
    # behavior for callers that don't set them.
    local _sudo="${SUDO-sudo}"
-   local _cray="${CRAY_SYSTEM:-0}"
+   # Flavor comes from TCL_MODULE; CRAY_SYSTEM is the fallback so callers
+   # predating the Tcl-vs-Cray split behave exactly as before.
+   local _cray="${TCL_MODULE:-${CRAY_SYSTEM:-0}}"
    local _ext=".lua"; [ "${_cray}" = "1" ] && _ext=""
    # chown to root only when running with sudo; no-op otherwise.
    _chown_root() { [ -z "${_sudo}" ] && return 0; ${_sudo} chown "$@"; }

@@ -138,6 +138,9 @@ REPLACE_OPENMPI=0
 KEEP_FAILED_INSTALLS=0
 DRY_RUN=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-MPI/openmpi
+# TCL_MODULE: modulefile flavor. 1 = classic Tcl (extensionless), 0 = Lmod
+# .lua. Sites running Environment Modules cannot read .lua at all.
+TCL_MODULE=0
 INSTALL_PATH_INPUT=""
 XPMEM_PATH_INPUT=""
 # BUILD_OPENMPI is the master "do this script's work at all" gate. Set
@@ -148,6 +151,14 @@ XPMEM_PATH_INPUT=""
 # REPLACE flags above (REPLACE_XPMEM/UCX/UCC/OPENMPI) and BUILD_XPMEM
 # below remain intact and are still consulted within the build path.
 BUILD_OPENMPI="1"
+# BUILD_XPMEM: 1 = build it, 0 = skip it, auto = build it only where it CAN be
+# built. XPMEM is a kernel-mode component: it needs a kernel-headers tree to
+# configure and root to load the module, so on a site with neither, `auto`
+# drops it rather than failing the whole openmpi build. Default stays 1 so the
+# existing kernel-headers FATAL (an early-exit for Warewulf overlay drift)
+# still fires for anyone who asked for XPMEM explicitly -- and because
+# XPMEM_STRING feeds the modulefile name, so silently dropping it by default
+# would rename deployed modulefiles.
 BUILD_XPMEM="1"
 UCX_PATH_INPUT=""
 UCC_PATH_INPUT=""
@@ -193,6 +204,17 @@ if [  -f /.singularity.d/Singularity ]; then
    SUDO=""
 fi
 
+# CAN_SUDO: can this account actually elevate without a password prompt? The
+# per-path pick_sudo_for() below answers "does this tree need sudo"; this
+# answers the separate question "is sudo available at all". Sites where it is
+# not (a user-writable install tree on a cluster with no sudo for ordinary
+# accounts) must not have the OS-package step, the module-dir mkdir, or the
+# modulefile tee wrapped in a sudo that can only fail.
+CAN_SUDO=0
+if [ "${EUID:-$(id -u)}" -eq 0 ] || sudo -n true 2>/dev/null; then
+   CAN_SUDO=1
+fi
+
 # pick_sudo_for <path>: prints "sudo" if writing to <path> requires elevation
 # for the current user, "" otherwise. If <path> does not exist yet, walks up
 # to the nearest existing ancestor and tests that. Used per component so a
@@ -233,13 +255,14 @@ usage()
     echo "Usage:"
     echo "  WARNING: when specifying --install-path and --module-path, the directories have to already exist because the script checks for write permissions"
     echo "  --build-openmpi [ BUILD_OPENMPI ] master gate; 0 = exit NOOP_RC, default $BUILD_OPENMPI"
-    echo "  --build-xpmem [ BUILD_XPMEM ] default 1-yes"
+    echo "  --build-xpmem [ 0|1|auto ] auto = skip XPMEM when it cannot be built here (no sudo, or no kernel-headers tree), default $BUILD_XPMEM"
     echo "  --c-compiler [ CC ] default $C_COMPILER"
     echo "  --cxx-compiler [ CXX ] default $CXX_COMPILER"
     echo "  --dry-run default off"
     echo "  --fc-compiler [ FC ] default $FC_COMPILER"
     echo "  --install-path [ INSTALL_PATH ] default /opt/rocmplus-$ROCM_VERSION/openmpi (ucx, and ucc)"
     echo "  --module-path [ MODULE_PATH ] default $MODULE_PATH"
+    echo "  --tcl-module [ 0|1 ] emit a classic Tcl modulefile (extensionless) instead of an Lmod .lua, default $TCL_MODULE"
     echo "  --openmpi-path [OPENMPI_PATH] default $INSTALL_PATH/openmpi-$OPENMPI_VERSION-ucc-$UCC_VERSION-ucx-$UCX_VERSION-xpmem-$XPMEM_VERSION"
     echo "  --openmpi-version [VERSION] default $OPENMPI_VERSION"
     echo "  --openmpi-md5checksum [ CHECKSUM ] default for default version, blank or \"skip\" for no check"
@@ -327,6 +350,11 @@ do
       "--module-path")
           shift
           MODULE_PATH=${1}
+          reset-last
+          ;;
+      "--tcl-module")
+          shift
+          TCL_MODULE=${1}
           reset-last
           ;;
       "--openmpi-path")
@@ -533,6 +561,27 @@ if [ "${IS_DOCKER}" == "1" ]; then
    BUILD_XPMEM=0
 fi
 
+# --build-xpmem auto: resolve to 1 only where XPMEM can actually be built and
+# used. It needs a kernel-headers tree to configure, and the module it
+# produces needs root to load, so on a site with neither we drop it instead of
+# failing the openmpi build outright. Resolved HERE, before XPMEM_STRING, so
+# the install paths and modulefile name reflect the decision.
+if [ "${BUILD_XPMEM}" == "auto" ]; then
+   _xpmem_kbuild="/lib/modules/$(uname -r)/build"
+   if [ "${CAN_SUDO}" != "1" ]; then
+      echo "[openmpi] --build-xpmem auto: no passwordless sudo on $(hostname); skipping XPMEM"
+      echo "          (its kernel module could not be loaded here anyway)."
+      BUILD_XPMEM=0
+   elif [ ! -f "${_xpmem_kbuild}/include/generated/uapi/linux/version.h" ]; then
+      echo "[openmpi] --build-xpmem auto: no usable kernel-headers tree at ${_xpmem_kbuild}; skipping XPMEM."
+      BUILD_XPMEM=0
+   else
+      echo "[openmpi] --build-xpmem auto: sudo + kernel headers present; building XPMEM."
+      BUILD_XPMEM=1
+   fi
+   unset _xpmem_kbuild
+fi
+
 if [ "${BUILD_XPMEM}" == "1" ]; then
    XPMEM_STRING=-xpmem-${XPMEM_VERSION}
 fi
@@ -585,7 +634,8 @@ OPENMPI_PATH="${OPENMPI_PATH%/}"
 # versions). The fail-cleanup trap removes only this file on failure,
 # never the whole MODULE_PATH dir, so other openmpi versions' modulefiles
 # and the default-pinning .modulerc under the same dir are preserved.
-OPENMPI_MODULEFILE="${MODULE_PATH}/${OPENMPI_VERSION}-ucc${UCC_VERSION}-ucx${UCX_VERSION}${XPMEM_STRING}.lua"
+[ "${TCL_MODULE}" == "1" ] && MODULE_EXT="" || MODULE_EXT=".lua"
+OPENMPI_MODULEFILE="${MODULE_PATH}/${OPENMPI_VERSION}-ucc${UCC_VERSION}-ucx${UCX_VERSION}${XPMEM_STRING}${MODULE_EXT}"
 
 # Per-component "(re)built or cache-restored THIS run" flags. Set to 1 only
 # when a component takes its build/cache branch below; a component skipped
@@ -683,28 +733,50 @@ printf "  %-14s install_path=%-60s SUDO='%s'\n" "openmpi"    "${OPENMPI_PATH}"  
 # was admin-writable, SUDO='', apt-get ran as admin, lock file
 # Permission denied, openmpi rc=100, 12 dependent packages cascaded
 # to missing-prereq SKIPPED.
-if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+# A site with no passwordless sudo is the third case: there `sudo apt-get`
+# can only fail, so leave PKG_SUDO empty and let the per-branch guard below
+# skip the OS-package step entirely.
+if [ "${EUID:-$(id -u)}" -eq 0 ] || [ "${CAN_SUDO}" != "1" ]; then
    PKG_SUDO=""
 else
    PKG_SUDO="sudo"
 fi
 
-if [ "${DISTRO}" = "ubuntu" ]; then
+# OS packages need root. Where we cannot elevate, say what an admin would have
+# to run and continue rather than aborting: OpenMPI configures with
+# --with-pmix=internal --with-prrte=internal, so the distro pmix/hwloc are a
+# convenience here, not a build dependency.
+if [ "${CAN_SUDO}" != "1" ]; then
+   echo ""
+   echo "[openmpi] no passwordless sudo on $(hostname); SKIPPING the OS-package step."
+   if [ "${DISTRO}" = "ubuntu" ]; then
+      echo "          If the build fails for a missing dependency, ask an administrator for:"
+      echo "            sudo apt-get install -y libpmix-dev libhwloc-dev libevent-dev \\"
+      echo "                 libfuse3-dev librdmacm-dev libtcmalloc-minimal4 doxygen"
+   else
+      echo "          If the build fails for a missing dependency, ask an administrator for:"
+      echo "            sudo yum install -y pmix hwloc"
+   fi
+   echo ""
+elif [ "${DISTRO}" = "ubuntu" ]; then
    echo "Install of libpmix-dev libhwloc-dev libevent-dev libfuse3-dev librdmacm-dev libtcmalloc-minimal4 doxygen packages"
    if [[ "${DRY_RUN}" == "0" ]]; then
       # these are for openmpi :  libpmix-dev  libhwloc-dev  libevent-dev
       ensure_os_packages libpmix-dev libhwloc-dev libevent-dev \
          libfuse3-dev librdmacm-dev libtcmalloc-minimal4 doxygen
-      if [ "${IS_DOCKER}" != "1" ]; then
+      # Kernel headers are an XPMEM prerequisite only; skip the lookup when
+      # XPMEM was already dropped (--build-xpmem 0, or auto resolving to 0).
+      if [ "${IS_DOCKER}" != "1" ] && [ "${BUILD_XPMEM}" == "1" ]; then
          ensure_os_packages linux-headers-$(uname -r)
       fi
    fi
 elif [[ "${RHEL_COMPATIBLE}" == 1 ]]; then
    echo "Install of pmix and hwloc packages"
    if [[ "${DRY_RUN}" == "0" ]]; then
-      # these are for openmpi :  libpmix-dev  libhwloc-dev  libevent-dev
-      ${PKG_SUDO} yum update -y
-      ${PKG_SUDO} yum install -y pmix hwloc
+      # ensure_os_packages gates on `rpm -q`, so a host that already has these
+      # runs no yum at all -- not even the index refresh the bare
+      # `yum update -y` used to force on every single run.
+      ensure_os_packages pmix hwloc
    fi
 else
    echo "DISTRO version ${DISTRO} not recognized or supported"
@@ -2424,7 +2496,13 @@ if [[ "${DRY_RUN}" == "0" ]]; then
 
    # Modulefile-write sudo: canonical PKG_SUDO pattern (job 8063 audit;
    # see netcdf_setup.sh for the lying-probe failure mode this replaces).
-   PKG_SUDO_MOD=$([ "${EUID:-$(id -u)}" -eq 0 ] && echo "" || echo "sudo")
+   # ...but where sudo is unavailable, wrapping these in it can only fail; the
+   # module tree is user-writable on such a site by construction.
+   if [ "${CAN_SUDO}" != "1" ]; then
+      PKG_SUDO_MOD=""
+   else
+      PKG_SUDO_MOD=$([ "${EUID:-$(id -u)}" -eq 0 ] && echo "" || echo "sudo")
+   fi
    ${PKG_SUDO_MOD} mkdir -p ${MODULE_PATH}
 
    # Provenance: capture this leaf script's git state for the modulefile
@@ -2533,8 +2611,10 @@ if [[ "${DRY_RUN}" == "0" ]]; then
    # openmpi-mca-params.conf above. Empty (blank line) when the workaround is
    # not applied, i.e. on ROCm < 10.1 / AFAR < 24 or non-MI300A hardware.
    UCX_CMA_NOTE_LINE=""
+   UCX_CMA_NOTE_TCL=""
    if [[ "${APPLY_UCX_CMA_WORKAROUND}" == "1" ]]; then
       UCX_CMA_NOTE_LINE='whatis("Note: this build sets UCX_TLS=^cma via mca_base_env_list in etc/openmpi-mca-params.conf (ROCm>=10.1 or AFAR>=24 on MI300A) to keep intra-node GPU-aware MPI off the UCX CMA transport, which EFAULTs on MI300A coherent buffers. Override by setting UCX_TLS in your environment.")'
+      UCX_CMA_NOTE_TCL='module-whatis "Note: this build sets UCX_TLS=^cma via mca_base_env_list in etc/openmpi-mca-params.conf (ROCm>=10.1 or AFAR>=24 on MI300A) to keep intra-node GPU-aware MPI off the UCX CMA transport, which EFAULTs on MI300A coherent buffers. Override by setting UCX_TLS in your environment."'
    fi
 
    # ── MPI_{C,CXX,F}FLAGS / MPI_{LD,FLD}FLAGS for compiler-agnostic builds ─
@@ -2562,78 +2642,65 @@ if [[ "${DRY_RUN}" == "0" ]]; then
    # cross-compile). Admins adding these to an already-deployed modulefile can
    # paste the identical `pathJoin(base, ...)` lines unchanged.
 
-# The - option suppresses tabs
+# The - option suppresses tabs (<<-EOF strips LEADING TABS only, so every
+# body line below must be tab-indented).
+
+   # The three historical modulefile variants differed by exactly ONE extra
+   # setenv, so hoist that line -- same precedent as UCX_CMA_NOTE_LINE above
+   # -- and emit one modulefile per flavor instead of three near-identical
+   # copies per flavor.
+   #   ROCm 7.1.0          : legacy IPC mode, a bcast-bug workaround.
+   #   UCC_DISABLE_RCCL_TL : UCC's rccl transport cannot complete its
+   #                         MPI_Init handshake against the RCCL populations
+   #                         the probe above flags. RCCL itself is fine when
+   #                         called directly, and UCC's UCP transport plus
+   #                         the rest of its collectives stay active.
+   OMPI_EXTRA_SETENV_LUA=""
+   OMPI_EXTRA_SETENV_TCL=""
    if [[ "${ROCM_VERSION}" == "7.1.0" ]]; then
-     # Need the legacy mode enabled as a workaround for a bcast bug
-
-     cat <<-EOF | ${PKG_SUDO_MOD} tee ${MODULE_PATH}/${OPENMPI_VERSION}-ucc${UCC_VERSION}-ucx${UCX_VERSION}${XPMEM_STRING}.lua
-	whatis("Name: GPU-aware openmpi")
-	whatis("Built by: ${LEAF_SCRIPT_NAME}@${LEAF_SCRIPT_COMMIT:0:12} (${LEAF_SCRIPT_DIRTY})")
-	whatis("Version: openmpi-${OPENMPI_VERSION}-ucc${UCC_VERSION}-ucx${UCX_VERSION}${XPMEM_STRING}")
-	whatis("Description: An open source Message Passing Interface implementation")
-	whatis(" This is a GPU-Aware version of OpenMPI")
-	whatis("URL: https://github.com/open-mpi/ompi.git")
-	
-	local base = "${OPENMPI_PATH}"
-	
-	prepend_path("LD_LIBRARY_PATH", pathJoin(base, "lib"))
-	prepend_path("C_INCLUDE_PATH", pathJoin(base, "include"))
-	prepend_path("CPLUS_INCLUDE_PATH", pathJoin(base, "include"))
-	prepend_path("PATH", pathJoin(base, "bin"))
-	setenv("MPI_PATH","${OPENMPI_PATH}")
-	setenv("MPICC","${OPENMPI_PATH}/bin/mpicc")
-	setenv("MPICXX","${OPENMPI_PATH}/bin/mpicxx")
-	setenv("MPIFORT","${OPENMPI_PATH}/bin/mpifort")
-	setenv("MPI_CFLAGS", "-I" .. pathJoin(base, "include"))
-	setenv("MPI_CXXFLAGS", "-I" .. pathJoin(base, "include"))
-	setenv("MPI_FFLAGS", "-I" .. pathJoin(base, "include") .. " -I" .. pathJoin(base, "lib"))
-	setenv("MPI_LDFLAGS", "-L" .. pathJoin(base, "lib") .. " -Wl,-rpath -Wl," .. pathJoin(base, "lib") .. " -Wl,--enable-new-dtags -lmpi")
-	setenv("MPI_FLDFLAGS", "-I" .. pathJoin(base, "include") .. " -I" .. pathJoin(base, "lib") .. " -L" .. pathJoin(base, "lib") .. " -Wl,-rpath -Wl," .. pathJoin(base, "lib") .. " -Wl,--enable-new-dtags -lmpi_usempif08 -lmpi_usempi_ignore_tkr -lmpi_mpifh -lmpi")
-	setenv("HSA_ENABLE_IPC_MODE_LEGACY","1")
-	prereq("${ROCM_MODULE_NAME}")
-	family("MPI")
-EOF
+      OMPI_EXTRA_SETENV_LUA='setenv("HSA_ENABLE_IPC_MODE_LEGACY","1")'
+      OMPI_EXTRA_SETENV_TCL='setenv HSA_ENABLE_IPC_MODE_LEGACY 1'
    elif [[ "${UCC_DISABLE_RCCL_TL}" == "1" ]]; then
-     # UCC 1.6.0's rccl transport can't complete its MPI_Init handshake
-     # against the RCCL populations flagged by the UCC_DISABLE_RCCL_TL probe
-     # above (out-of-line/kpack device code, or the RCCL 2.28.x preview
-     # series). RCCL itself is complete and works when called directly;
-     # only UCC's tl_rccl pre-Init sequence is affected, so we disable just
-     # that transport -- UCC's UCP transport (ROCm-buffer aware) and the rest
-     # of UCC's collectives stay active and correct.
-     # Same precedent pattern as the 7.1.0 bcast workaround above.
+      OMPI_EXTRA_SETENV_LUA='setenv("UCC_TLS","^rccl")'
+      OMPI_EXTRA_SETENV_TCL='setenv UCC_TLS ^rccl'
+   fi
 
-     cat <<-EOF | ${PKG_SUDO_MOD} tee ${MODULE_PATH}/${OPENMPI_VERSION}-ucc${UCC_VERSION}-ucx${UCX_VERSION}${XPMEM_STRING}.lua
-	whatis("Name: GPU-aware openmpi")
-	whatis("Built by: ${LEAF_SCRIPT_NAME}@${LEAF_SCRIPT_COMMIT:0:12} (${LEAF_SCRIPT_DIRTY})")
-	whatis("Version: openmpi-${OPENMPI_VERSION}-ucc${UCC_VERSION}-ucx${UCX_VERSION}${XPMEM_STRING}")
-	whatis("Description: An open source Message Passing Interface implementation")
-	whatis(" This is a GPU-Aware version of OpenMPI")
-	whatis("URL: https://github.com/open-mpi/ompi.git")
+   if [[ "${TCL_MODULE}" == "1" ]]; then
+
+     cat <<-EOF | ${PKG_SUDO_MOD} tee ${OPENMPI_MODULEFILE}
+	#%Module
+	module-whatis "GPU-aware openmpi ${OPENMPI_VERSION} (ucc ${UCC_VERSION}, ucx ${UCX_VERSION}${XPMEM_STRING})"
+	module-whatis "An open source Message Passing Interface implementation, GPU-aware"
+	module-whatis "Built by: ${LEAF_SCRIPT_NAME}@${LEAF_SCRIPT_COMMIT:0:12} (${LEAF_SCRIPT_DIRTY})"
+	module-whatis "URL: https://github.com/open-mpi/ompi.git"
 	
-	local base = "${OPENMPI_PATH}"
+	# Environment Modules has no family(); conflict on the module name gives the
+	# same one-MPI-at-a-time rule and also blocks a site-provided openmpi/<ver>.
+	conflict openmpi
+	prereq ${ROCM_MODULE_NAME}
 	
-	prepend_path("LD_LIBRARY_PATH", pathJoin(base, "lib"))
-	prepend_path("C_INCLUDE_PATH", pathJoin(base, "include"))
-	prepend_path("CPLUS_INCLUDE_PATH", pathJoin(base, "include"))
-	prepend_path("PATH", pathJoin(base, "bin"))
-	setenv("MPI_PATH","${OPENMPI_PATH}")
-	setenv("MPICC","${OPENMPI_PATH}/bin/mpicc")
-	setenv("MPICXX","${OPENMPI_PATH}/bin/mpicxx")
-	setenv("MPIFORT","${OPENMPI_PATH}/bin/mpifort")
-	setenv("MPI_CFLAGS", "-I" .. pathJoin(base, "include"))
-	setenv("MPI_CXXFLAGS", "-I" .. pathJoin(base, "include"))
-	setenv("MPI_FFLAGS", "-I" .. pathJoin(base, "include") .. " -I" .. pathJoin(base, "lib"))
-	setenv("MPI_LDFLAGS", "-L" .. pathJoin(base, "lib") .. " -Wl,-rpath -Wl," .. pathJoin(base, "lib") .. " -Wl,--enable-new-dtags -lmpi")
-	setenv("MPI_FLDFLAGS", "-I" .. pathJoin(base, "include") .. " -I" .. pathJoin(base, "lib") .. " -L" .. pathJoin(base, "lib") .. " -Wl,-rpath -Wl," .. pathJoin(base, "lib") .. " -Wl,--enable-new-dtags -lmpi_usempif08 -lmpi_usempi_ignore_tkr -lmpi_mpifh -lmpi")
-	setenv("UCC_TLS","^rccl")
-	${UCX_CMA_NOTE_LINE}
-	prereq("${ROCM_MODULE_NAME}")
-	family("MPI")
+	set base ${OPENMPI_PATH}
+	
+	prepend-path LD_LIBRARY_PATH    \$base/lib
+	prepend-path C_INCLUDE_PATH     \$base/include
+	prepend-path CPLUS_INCLUDE_PATH \$base/include
+	prepend-path PATH               \$base/bin
+	setenv MPI_PATH      \$base
+	setenv MPICC         \$base/bin/mpicc
+	setenv MPICXX        \$base/bin/mpicxx
+	setenv MPIFORT       \$base/bin/mpifort
+	setenv MPI_CFLAGS    "-I\$base/include"
+	setenv MPI_CXXFLAGS  "-I\$base/include"
+	setenv MPI_FFLAGS    "-I\$base/include -I\$base/lib"
+	setenv MPI_LDFLAGS   "-L\$base/lib -Wl,-rpath -Wl,\$base/lib -Wl,--enable-new-dtags -lmpi"
+	setenv MPI_FLDFLAGS  "-I\$base/include -I\$base/lib -L\$base/lib -Wl,-rpath -Wl,\$base/lib -Wl,--enable-new-dtags -lmpi_usempif08 -lmpi_usempi_ignore_tkr -lmpi_mpifh -lmpi"
+	${OMPI_EXTRA_SETENV_TCL}
+	${UCX_CMA_NOTE_TCL}
 EOF
+
    else
 
-     cat <<-EOF | ${PKG_SUDO_MOD} tee ${MODULE_PATH}/${OPENMPI_VERSION}-ucc${UCC_VERSION}-ucx${UCX_VERSION}${XPMEM_STRING}.lua
+     cat <<-EOF | ${PKG_SUDO_MOD} tee ${OPENMPI_MODULEFILE}
 	whatis("Name: GPU-aware openmpi")
 	whatis("Built by: ${LEAF_SCRIPT_NAME}@${LEAF_SCRIPT_COMMIT:0:12} (${LEAF_SCRIPT_DIRTY})")
 	whatis("Version: openmpi-${OPENMPI_VERSION}-ucc${UCC_VERSION}-ucx${UCX_VERSION}${XPMEM_STRING}")
@@ -2656,6 +2723,7 @@ EOF
 	setenv("MPI_FFLAGS", "-I" .. pathJoin(base, "include") .. " -I" .. pathJoin(base, "lib"))
 	setenv("MPI_LDFLAGS", "-L" .. pathJoin(base, "lib") .. " -Wl,-rpath -Wl," .. pathJoin(base, "lib") .. " -Wl,--enable-new-dtags -lmpi")
 	setenv("MPI_FLDFLAGS", "-I" .. pathJoin(base, "include") .. " -I" .. pathJoin(base, "lib") .. " -L" .. pathJoin(base, "lib") .. " -Wl,-rpath -Wl," .. pathJoin(base, "lib") .. " -Wl,--enable-new-dtags -lmpi_usempif08 -lmpi_usempi_ignore_tkr -lmpi_mpifh -lmpi")
+	${OMPI_EXTRA_SETENV_LUA}
 	${UCX_CMA_NOTE_LINE}
 	prereq("${ROCM_MODULE_NAME}")
 	family("MPI")
