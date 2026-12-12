@@ -2401,6 +2401,11 @@ else
       # g++ -print-libgcc-file-name + crtbegin.o detection mirrors the one in
       # bare_system/run_rocm_therock_install.sh.
       OPENMPI_FC_EXTRA_FLAGS=""
+      # Subset of the above that must ALSO be baked into the mpifort wrapper so
+      # end users can compile Fortran. -no-pie is deliberately excluded: it is
+      # only needed to mix with configure's non-PIC C objects, and a pure
+      # Fortran mpifort link does not need it.
+      OPENMPI_FC_WRAPPER_FLAGS=""
       if command -v "${FC_COMPILER}" >/dev/null 2>&1; then
          _fcp="$(mktemp -d -t ompi-fcprobe.XXXXXX)"
          printf 'program t\n  print *, 42\nend program\n' > "${_fcp}/t.f90"
@@ -2415,6 +2420,7 @@ else
             if [ -n "${_fcgcc}" ] && \
                ( cd "${_fcp}" && "${FC_COMPILER}" "--gcc-install-dir=${_fcgcc}" t.f90 -o t ) >/dev/null 2>&1; then
                OPENMPI_FC_EXTRA_FLAGS="--gcc-install-dir=${_fcgcc}"
+               OPENMPI_FC_WRAPPER_FLAGS="--gcc-install-dir=${_fcgcc}"
                echo "openmpi: ${FC_COMPILER} cannot link unaided on this host; pinning ${OPENMPI_FC_EXTRA_FLAGS}"
             else
                echo "WARNING: ${FC_COMPILER} cannot link a trivial Fortran program, and --gcc-install-dir" >&2
@@ -2480,6 +2486,16 @@ else
       if [ -n "${OPENMPI_FC_EXTRA_FLAGS}" ]; then
          export FCFLAGS="${FCFLAGS:+${FCFLAGS} }${OPENMPI_FC_EXTRA_FLAGS}"
          echo "openmpi: FCFLAGS=${FCFLAGS}"
+      fi
+
+      # FCFLAGS only gets OpenMPI itself built. The mpifort WRAPPER records its
+      # own flags in share/openmpi/mpifort-wrapper-data.txt at configure time,
+      # so without this every user `mpifort hello.f90` still dies on
+      # "unable to find library -lquadmath" even though the install succeeded.
+      # No spaces in the value, but quote it anyway so configure sees one arg.
+      if [ -n "${OPENMPI_FC_WRAPPER_FLAGS}" ]; then
+         OPENMPI_CONFIGURE_COMMAND="${OPENMPI_CONFIGURE_COMMAND} --with-wrapper-fcflags=${OPENMPI_FC_WRAPPER_FLAGS}"
+         echo "openmpi: baking into the mpifort wrapper: ${OPENMPI_FC_WRAPPER_FLAGS}"
       fi
 
       echo ""
