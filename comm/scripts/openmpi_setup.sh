@@ -895,8 +895,8 @@ OPENMPI_DEPS_BUILD_DIR=$(mktemp -d -t openmpi-deps-build.XXXXXX)
 # encoded here).
 _openmpi_on_exit() {
    local rc=$?
-   [ -n "${OPENMPI_DEPS_BUILD_DIR:-}" ] && ${SUDO:-sudo} rm -rf "${OPENMPI_DEPS_BUILD_DIR}"
-   [ -n "${OPENMPI_BUILD_DIR:-}" ]      && ${SUDO:-sudo} rm -rf "${OPENMPI_BUILD_DIR}"
+   [ -n "${OPENMPI_DEPS_BUILD_DIR:-}" ] && ${SUDO-sudo} rm -rf "${OPENMPI_DEPS_BUILD_DIR}"
+   [ -n "${OPENMPI_BUILD_DIR:-}" ]      && ${SUDO-sudo} rm -rf "${OPENMPI_BUILD_DIR}"
    # attempted-but-failed markers (inventory 'F' glyph): persistent siblings
    # of the install dirs that survive the rm -rf below; cleared on success.
    # Inventory tracks openmpi/ucx/ucc/xpmem as separate rows. A marker is
@@ -912,9 +912,9 @@ _openmpi_on_exit() {
    [ "${UCC_BUILT_THIS_RUN:-0}" = "1" ]     && _built_pkgs="${_built_pkgs} ucc"
    [ "${OPENMPI_BUILT_THIS_RUN:-0}" = "1" ] && _built_pkgs="${_built_pkgs} openmpi"
    if [ ${rc} -ne 0 ]; then
-      ${SUDO:-sudo} mkdir -p "${_ompi_marker_dir}" 2>/dev/null || true
+      ${SUDO-sudo} mkdir -p "${_ompi_marker_dir}" 2>/dev/null || true
       for _ompi_pkg in ${_built_pkgs}; do
-         ${SUDO:-sudo} tee "${_ompi_marker_dir}/${_ompi_pkg}.FAILED" >/dev/null 2>/dev/null <<MARKER_EOF || true
+         ${SUDO-sudo} tee "${_ompi_marker_dir}/${_ompi_pkg}.FAILED" >/dev/null 2>/dev/null <<MARKER_EOF || true
 FAILED package: ${_ompi_pkg}
 ROCm SDK:        ${ROCM_PATH:-unknown}
 ROCm token:      ${ROCM_VERSION:-unknown}
@@ -924,7 +924,7 @@ Reason:          build exited rc=${rc}; partial install wiped (see log_openmpi_*
 MARKER_EOF
       done
    else
-      ${SUDO:-sudo} rm -f "${_ompi_marker_dir}/openmpi.FAILED" \
+      ${SUDO-sudo} rm -f "${_ompi_marker_dir}/openmpi.FAILED" \
                           "${_ompi_marker_dir}/ucx.FAILED" \
                           "${_ompi_marker_dir}/ucc.FAILED" \
                           "${_ompi_marker_dir}/xpmem.FAILED"
@@ -938,12 +938,12 @@ MARKER_EOF
       # 5.0.10 UCX/UCC/XPMEM because the old cleanup rm'd all four paths
       # unconditionally plus the whole MODULE_PATH.
       local _removed=""
-      [ "${XPMEM_BUILT_THIS_RUN:-0}" = "1" ]   && { ${SUDO:-sudo} rm -rf "${XPMEM_PATH}"; _removed="${_removed} xpmem"; }
-      [ "${UCX_BUILT_THIS_RUN:-0}" = "1" ]     && { ${SUDO:-sudo} rm -rf "${UCX_PATH}";   _removed="${_removed} ucx"; }
-      [ "${UCC_BUILT_THIS_RUN:-0}" = "1" ]     && { ${SUDO:-sudo} rm -rf "${UCC_PATH}";   _removed="${_removed} ucc"; }
+      [ "${XPMEM_BUILT_THIS_RUN:-0}" = "1" ]   && { ${SUDO-sudo} rm -rf "${XPMEM_PATH}"; _removed="${_removed} xpmem"; }
+      [ "${UCX_BUILT_THIS_RUN:-0}" = "1" ]     && { ${SUDO-sudo} rm -rf "${UCX_PATH}";   _removed="${_removed} ucx"; }
+      [ "${UCC_BUILT_THIS_RUN:-0}" = "1" ]     && { ${SUDO-sudo} rm -rf "${UCC_PATH}";   _removed="${_removed} ucc"; }
       if [ "${OPENMPI_BUILT_THIS_RUN:-0}" = "1" ]; then
-         ${SUDO:-sudo} rm -rf "${OPENMPI_PATH}"
-         [ -n "${OPENMPI_MODULEFILE:-}" ] && ${SUDO:-sudo} rm -f "${OPENMPI_MODULEFILE}"
+         ${SUDO-sudo} rm -rf "${OPENMPI_PATH}"
+         [ -n "${OPENMPI_MODULEFILE:-}" ] && ${SUDO-sudo} rm -f "${OPENMPI_MODULEFILE}"
          _removed="${_removed} openmpi(+modulefile)"
       fi
       echo "[openmpi fail-cleanup] rc=${rc}: removed partial installs built this run:${_removed:- none (all components pre-existing/skipped)}"
@@ -1960,6 +1960,11 @@ else
 
       mkdir build && cd build
 
+# --without-go: UCX's go.m4 defaults --with-go to "guess", which turns the GO
+# bindings ON whenever a go >= 1.16 happens to be on PATH. The release tarball
+# does not ship bindings/go/src, so the generated Makefile cds into a directory
+# that does not exist and the build dies at "go.mod file not found" AFTER UCX
+# itself has compiled. Nothing in an MPI stack needs the GO bindings.
 if [ "${BUILD_XPMEM}" == "1" ]; then
       UCX_CONFIGURE_COMMAND="../contrib/configure-release \
          --prefix=${UCX_PATH} \
@@ -1972,7 +1977,8 @@ if [ "${BUILD_XPMEM}" == "1" ]; then
          --disable-debug \
          --enable-assertions \
          --enable-params-check \
-         --enable-examples"
+         --enable-examples \
+         --without-go"
 else
       UCX_CONFIGURE_COMMAND="../contrib/configure-release \
          --prefix=${UCX_PATH} \
@@ -1984,7 +1990,8 @@ else
          --disable-debug \
          --enable-assertions \
          --enable-params-check \
-         --enable-examples"
+         --enable-examples \
+         --without-go"
 fi
 
       echo ""
@@ -2345,7 +2352,7 @@ else
       # Chain both cleanups: this `trap ... EXIT` would otherwise
       # replace the OPENMPI_DEPS_BUILD_DIR trap installed earlier in
       # the script, leaking the XPMEM/UCX/UCC scratch tree under /tmp.
-      # ${SUDO:-sudo} for sudo-tolerance (some build artefacts may be
+      # ${SUDO-sudo} for sudo-tolerance (some build artefacts may be
       # root-owned if a `${SUDO_*} make install` ran into the temp
       # tree -- see the kokkos / hipfort fix in commit 9b27089).
       # NOTE: build-dir cleanup for both OPENMPI_BUILD_DIR and
