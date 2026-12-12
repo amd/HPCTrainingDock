@@ -2386,6 +2386,46 @@ else
       cd openmpi-${OPENMPI_VERSION}
       mkdir build && cd build
 
+      # ── Fortran link probe ────────────────────────────────────────────
+      # amdflang links -lquadmath, but on RHEL the ONLY libquadmath.so is the
+      # linker script that libquadmath-devel puts under
+      # /usr/lib/gcc/<triple>/<ver>/, which ld.lld does not search; /usr/lib64
+      # carries just the versioned .so.0. The driver then fails at link and
+      # OpenMPI's configure aborts with "Could not run a simple Fortran
+      # program" -- after UCX and UCC have already built, so it is an expensive
+      # way to find out.
+      #
+      # Probe instead of assuming: only pin --gcc-install-dir when a bare
+      # compile actually fails AND the flag actually fixes it, so hosts that
+      # are already fine (and non-clang Fortran drivers) are left alone. The
+      # g++ -print-libgcc-file-name + crtbegin.o detection mirrors the one in
+      # bare_system/run_rocm_therock_install.sh.
+      OPENMPI_FC_EXTRA_FLAGS=""
+      if command -v "${FC_COMPILER}" >/dev/null 2>&1; then
+         _fcp="$(mktemp -d -t ompi-fcprobe.XXXXXX)"
+         printf 'program t\n  print *, 42\nend program\n' > "${_fcp}/t.f90"
+         if ! ( cd "${_fcp}" && "${FC_COMPILER}" t.f90 -o t ) >/dev/null 2>&1; then
+            _fcgcc=""
+            for _cxx in g++ c++; do
+               command -v "${_cxx}" >/dev/null 2>&1 || continue
+               _d="$(dirname "$("${_cxx}" -print-libgcc-file-name 2>/dev/null)" 2>/dev/null)"
+               { [ -n "${_d}" ] && [ -e "${_d}/crtbegin.o" ]; } || { _d=""; continue; }
+               _fcgcc="${_d}"; break
+            done
+            if [ -n "${_fcgcc}" ] && \
+               ( cd "${_fcp}" && "${FC_COMPILER}" "--gcc-install-dir=${_fcgcc}" t.f90 -o t ) >/dev/null 2>&1; then
+               OPENMPI_FC_EXTRA_FLAGS="--gcc-install-dir=${_fcgcc}"
+               echo "openmpi: ${FC_COMPILER} cannot link unaided on this host; pinning ${OPENMPI_FC_EXTRA_FLAGS}"
+            else
+               echo "WARNING: ${FC_COMPILER} cannot link a trivial Fortran program, and --gcc-install-dir" >&2
+               echo "         did not fix it. OpenMPI's Fortran configure check will likely fail." >&2
+            fi
+            unset _cxx _d _fcgcc
+         fi
+         rm -rf "${_fcp}"
+         unset _fcp
+      fi
+
       OPENMPI_CONFIGURE_COMMAND="../configure \
          --prefix=${OPENMPI_PATH} \
          --with-rocm=${ROCM_PATH} \
@@ -2401,6 +2441,13 @@ else
 
       if [ "${BUILD_XPMEM}" == "1" ]; then
          OPENMPI_CONFIGURE_COMMAND="${OPENMPI_CONFIGURE_COMMAND} --with-xpmem=${XPMEM_PATH}"
+      fi
+
+      # The flag carries no spaces, so it survives the unquoted expansion of
+      # OPENMPI_CONFIGURE_COMMAND below. FCFLAGS covers the configure Fortran
+      # check; FFLAGS keeps the legacy f77 path consistent.
+      if [ -n "${OPENMPI_FC_EXTRA_FLAGS}" ]; then
+         OPENMPI_CONFIGURE_COMMAND="${OPENMPI_CONFIGURE_COMMAND} FCFLAGS=${OPENMPI_FC_EXTRA_FLAGS} FFLAGS=${OPENMPI_FC_EXTRA_FLAGS}"
       fi
 
       echo ""
