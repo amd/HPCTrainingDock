@@ -1264,6 +1264,37 @@ if [[ "${SKIP_PATCHES}" != "1" && "${MODULES_ONLY}" != "1" ]]; then
    unset _patches_sh
 fi
 
+# ---------------- Phase 6b: ROCm 10.x rocprofv3 serializer guard -------
+# Mirrors run_rocm_therock_install.sh. The PC-sampling/SPM/ATT beta HW modes
+# hard-reset MI300A even single-session, so an AFAR drop on the ROCm 10 line
+# needs the same modulefile block as a numeric 10.x release. Gated on the SDK
+# NUMERIC, not the release tag: afar-24.4.0 ships 10.3.0. The modulefile is
+# named for the tag (afar-24.4.0-10.3.0), so --rocm-numeric is required or the
+# guard's 10.x test would reject it on basename. NON-FATAL, as in the numeric
+# leaf: the tree-wide deployer is the backstop.
+case "${ROCM_NUMERIC}" in
+   10.*)
+      _guard_apply="$(dirname "${LEAF_SCRIPT_PATH}")/rocm10_rocprofv3_guard.sh"
+      if [ -x "${_guard_apply}" ]; then
+         echo ""
+         echo "============================================================"
+         echo "  Phase 6b: apply ROCm-10.x rocprofv3 serializer guard"
+         echo "============================================================"
+         if [ -n "${SUDO}" ]; then _guard_sudo="--sudo"; else _guard_sudo="--no-sudo"; fi
+         "${_guard_apply}" \
+            --modulefile   "${MODULE_FILE}" \
+            --rocm-numeric "${ROCM_NUMERIC}" \
+            --guard-dir    "${TOP_INSTALL_PATH}/rocm10-guard/bin" \
+            "${_guard_sudo}" \
+            || echo "WARNING: rocprofv3 guard apply failed for afar-${THEROCK_AFAR_RELEASE} (non-fatal; run bare_system/rocm10_rocprofv3_guard.sh to backfill)" >&2
+         unset _guard_sudo
+      else
+         echo "WARNING: rocprofv3 guard applier not found (${_guard_apply}); ROCm 10.x node-crash guard NOT applied (non-fatal)" >&2
+      fi
+      ;;
+esac
+unset _guard_apply
+
 # ---------------- world-readable perms (shared install locations) -----
 # When installing into a shared tree (e.g. /shareddata/{opt,modules}) make the
 # install dir + this drop's module dirs readable + traversable by others so

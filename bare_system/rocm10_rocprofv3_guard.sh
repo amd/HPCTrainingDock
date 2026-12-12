@@ -35,6 +35,8 @@
 #   --guard-dir DIR    the opt/rocm10-guard/BIN dir (kept for CLI compat); the
 #                      .so is installed next to it in ../lib/librocprof_guard.so
 #   --modulefile F     migrate exactly this one modulefile (must be a 10.x file)
+#   --rocm-numeric V   SDK version the target provides; authoritative for the
+#                      10.x test, so afar-named modulefiles are not rejected
 #   --module-root D    migrate every D/10.* modulefile
 #   --src PATH         interposer C source (default: rocm10-guard-layer2/rocprof_guard.c)
 #   --shim-src PATH    accepted but IGNORED (the Layer-1 shim is retired)
@@ -51,6 +53,13 @@ STAMP="$(date +%Y%m%d-%H%M%S)"
 GUARD_DIR=""
 MODULEFILE=""
 MODULE_ROOT=""
+# ROCM_NUMERIC_IN: the SDK version the target modulefile actually provides.
+# Without it the 10.x test falls back to the modulefile BASENAME, which only
+# works where the basename IS the numeric. AFAR modulefiles are named for the
+# flang release tag (afar-24.4.0-10.3.0), so a basename test rejects a tree
+# that is ROCm 10.3.0 and does need the guard. Callers that know the numeric
+# should pass it; the --module-root sweep legitimately does not.
+ROCM_NUMERIC_IN=""
 SRC="${SELF_DIR}/rocm10-guard-layer2/rocprof_guard.c"
 DRYRUN=0
 if [ "$(id -u)" -eq 0 ]; then SUDO=""; else SUDO="sudo"; fi
@@ -61,6 +70,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --guard-dir)   GUARD_DIR="${2:?}"; shift 2;;
         --modulefile)  MODULEFILE="${2:?}"; shift 2;;
+        --rocm-numeric) ROCM_NUMERIC_IN="${2:?}"; shift 2;;
         --module-root) MODULE_ROOT="${2:?}"; shift 2;;
         --src)         SRC="${2:?}"; shift 2;;
         --shim-src)    shift 2;;                 # retired; ignore for back-compat
@@ -112,7 +122,14 @@ else
 fi
 [ "${#targets[@]}" -gt 0 ] || { echo "== no 10.x modulefiles to guard =="; exit 0; }
 
-is_10x(){ case "$(basename "$1")" in 10.*) return 0;; *) return 1;; esac; }
+# An explicit --rocm-numeric is authoritative for every target; otherwise fall
+# back to the modulefile basename (the --module-root sweep's only signal).
+is_10x(){
+    if [ -n "${ROCM_NUMERIC_IN}" ]; then
+        case "${ROCM_NUMERIC_IN}" in 10.*) return 0;; *) return 1;; esac
+    fi
+    case "$(basename "$1")" in 10.*) return 0;; *) return 1;; esac
+}
 
 # strip a legacy Layer-1 shim block from a file (root-owned; run under sudo)
 strip_l1(){

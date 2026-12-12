@@ -1126,8 +1126,9 @@ case "${ROCM_NUMERIC}" in
          echo "============================================================"
          if [ -n "${SUDO}" ]; then _guard_sudo="--sudo"; else _guard_sudo="--no-sudo"; fi
          "${_guard_apply}" \
-            --modulefile "${MODULE_FILE}" \
-            --guard-dir  "${TOP_INSTALL_PATH}/rocm10-guard/bin" \
+            --modulefile   "${MODULE_FILE}" \
+            --rocm-numeric "${ROCM_NUMERIC}" \
+            --guard-dir    "${TOP_INSTALL_PATH}/rocm10-guard/bin" \
             "${_guard_sudo}" \
             || echo "WARNING: rocprofv3 guard apply failed for ${ROCM_NUMERIC} (non-fatal; run bare_system/rocm10_rocprofv3_guard.sh or /shared/rocm-sweep/guard_deploy.sh to backfill)" >&2
          unset _guard_sudo

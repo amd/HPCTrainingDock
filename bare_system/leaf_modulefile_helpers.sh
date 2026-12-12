@@ -74,14 +74,14 @@ emit_per_package_modulefiles() {
    local _sudo="${SUDO-sudo}"
    # Flavor comes from TCL_MODULE; CRAY_SYSTEM is the fallback so callers
    # predating the Tcl-vs-Cray split behave exactly as before.
-   local _cray="${TCL_MODULE:-${CRAY_SYSTEM:-0}}"
-   local _ext=".lua"; [ "${_cray}" = "1" ] && _ext=""
+   local _tcl="${TCL_MODULE:-${CRAY_SYSTEM:-0}}"
+   local _ext=".lua"; [ "${_tcl}" = "1" ] && _ext=""
    # chown to root only when running with sudo; no-op otherwise.
    _chown_root() { [ -z "${_sudo}" ] && return 0; ${_sudo} chown "$@"; }
 
    echo "[per-package modulefiles] target dir: ${_mod_subdir}"
    echo "[per-package modulefiles] parent module: ${_parent_module}"
-   echo "[per-package modulefiles] version label: ${_version_label}  (cray=${_cray}, sudo='${_sudo}')"
+   echo "[per-package modulefiles] version label: ${_version_label}  (tcl=${_tcl}, sudo='${_sudo}')"
 
    # ---------------- amdclang ----------------------------------------------
    # Unified regex: matches "AMD clang version 22.0.0git ..." (numeric +
@@ -97,13 +97,13 @@ emit_per_package_modulefiles() {
       # Cray Tcl uses a clean version-only basename (matches the in-container
       # rocm_setup.sh Cray branch); Lmod keeps the <clangver>-<label> form.
       local _amdclang_file
-      if [ "${_cray}" = "1" ]; then
+      if [ "${_tcl}" = "1" ]; then
          _amdclang_file="${_mod_subdir}/amdclang/${_version_label}"
       else
          _amdclang_file="${_mod_subdir}/amdclang/${_amdclang_ver}-${_version_label}.lua"
       fi
       ${_sudo} mkdir -p "${_mod_subdir}/amdclang"
-      if [ "${_cray}" = "1" ]; then
+      if [ "${_tcl}" = "1" ]; then
       ${_sudo} tee "${_amdclang_file}" >/dev/null <<EOF
 #%Module
 # AMDCLANG ${_version_label}  -- Built by: ${_leaf_name}@${_leaf_commit} (${_leaf_dirty})
@@ -188,7 +188,7 @@ EOF
       fi
       local _hipfort_file="${_mod_subdir}/hipfort/${_version_label}${_ext}"
       ${_sudo} mkdir -p "${_mod_subdir}/hipfort"
-      if [ "${_cray}" = "1" ]; then
+      if [ "${_tcl}" = "1" ]; then
       ${_sudo} tee "${_hipfort_file}" >/dev/null <<EOF
 #%Module
 # ROCm HIPFort ${_version_label}  -- Built by: ${_leaf_name}@${_leaf_commit} (${_leaf_dirty})
@@ -235,7 +235,7 @@ EOF
    if [[ -d "${_install_dir}/opencl/bin" ]]; then
       local _opencl_file="${_mod_subdir}/opencl/${_version_label}${_ext}"
       ${_sudo} mkdir -p "${_mod_subdir}/opencl"
-      if [ "${_cray}" = "1" ]; then
+      if [ "${_tcl}" = "1" ]; then
       ${_sudo} tee "${_opencl_file}" >/dev/null <<EOF
 #%Module
 # ROCm OpenCL ${_version_label}  -- Built by: ${_leaf_name}@${_leaf_commit} (${_leaf_dirty})
