@@ -142,7 +142,14 @@ for f in "${targets[@]}"; do
         migrated=$((migrated+1)); continue
     fi
 
-    ${SUDO} cp -a "$f" "$f.bak-l2guard-${STAMP}" || die "backup failed for ${f}"
+    # Hidden basename, NOT "$f.bak-...": the modulefile lives in a modulepath
+    # directory, where both Environment Modules and Lmod treat every visible
+    # regular file as a loadable modulefile. A sibling backup would show up in
+    # `module avail` as rocm/<ver>.bak-l2guard-<stamp> and, sorting above the
+    # real one, could even win an unqualified `module load rocm`. A leading dot
+    # keeps it on disk and out of the module namespace.
+    bak="$(dirname "$f")/.$(basename "$f").bak-l2guard-${STAMP}"
+    ${SUDO} cp -a "$f" "${bak}" || die "backup failed for ${f}"
     [ $has_l1 -eq 1 ] && { strip_l1 "$f"; echo "  - removed legacy Layer-1 shim: ${b}"; }
     # Modulefile flavor: a classic Tcl modulefile opens with the #%Module
     # magic cookie. Appending Lua to one leaves a file Environment Modules
@@ -160,7 +167,7 @@ for f in "${targets[@]}"; do
 # Re-enable serialization by adding back:
 #   prepend-path ROCP_TOOL_LIBRARIES ${SO}
 # Src/tests: /shared/rocm-sweep/rocm10-guard-layer2 .
-# Revert: restore ${f}.bak-l2guard-${STAMP}.
+# Revert: restore ${bak}.
 unsetenv ROCPROFILER_PC_SAMPLING_BETA_ENABLED
 unsetenv ROCPROFILER_SPM_BETA_ENABLED
 unsetenv ROCPROF_ATT_LIBRARY_PATH
@@ -178,7 +185,7 @@ EOF
 -- Re-enable serialization by adding back:
 --   prepend_path("ROCP_TOOL_LIBRARIES", "${SO}", ":")
 -- Src/tests: /shared/rocm-sweep/rocm10-guard-layer2 .
--- Revert: restore ${f}.bak-l2guard-${STAMP}.
+-- Revert: restore ${bak}.
 unsetenv("ROCPROFILER_PC_SAMPLING_BETA_ENABLED")
 unsetenv("ROCPROFILER_SPM_BETA_ENABLED")
 unsetenv("ROCPROF_ATT_LIBRARY_PATH")
