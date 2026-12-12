@@ -2422,6 +2422,34 @@ else
             fi
             unset _cxx _d _fcgcc
          fi
+
+         # Stage 2: OpenMPI's sizeof probes compile a C file with plain $CC
+         # (no libtool, so no automatic PIC) and then LINK it with $FC. amdflang
+         # passes -pie to the linker, but a gcc not built with
+         # --enable-default-pie emits non-PIC objects, so ld.lld rejects the
+         # R_X86_64_32 relocations and configure dies at "Could not determine
+         # size of CHARACTER" -- again only after UCX and UCC have built.
+         # -no-pie on the Fortran link makes the two agree. We do NOT instead
+         # put -fPIC in CFLAGS: setting CFLAGS suppresses OpenMPI's own
+         # "-O3 -DNDEBUG -finline-functions" selection for the whole C build.
+         _fcp2="$(mktemp -d -t ompi-pieprobe.XXXXXX)"
+         # The C side must reference STATIC DATA (a string literal) to be a
+         # faithful probe: that is what emits the absolute R_X86_64_32
+         # relocation ld.lld rejects in a PIE link. A C file with no static
+         # data links clean even when non-PIC, and would silently under-report.
+         # Shape mirrors OpenMPI's config/ompi_fortran_get_sizeof.m4.
+         printf 'program t\n  external sub\n  CHARACTER :: x(2)\n  call sub(x(1),x(2))\nend program\n' > "${_fcp2}/t.f90"
+         printf '#include <stdio.h>\nvoid sub_(char *a, char *b){ FILE *f = fopen("probeval", "w"); if (f) { fprintf(f, "%%d\\n", (int)(b-a)); fclose(f); } }\n' > "${_fcp2}/c.c"
+         if ( cd "${_fcp2}" && "${C_COMPILER}" -c c.c -o c.o ) >/dev/null 2>&1; then
+            if ! ( cd "${_fcp2}" && "${FC_COMPILER}" ${OPENMPI_FC_EXTRA_FLAGS} t.f90 c.o -o t ) >/dev/null 2>&1 \
+               && ( cd "${_fcp2}" && "${FC_COMPILER}" ${OPENMPI_FC_EXTRA_FLAGS} -no-pie t.f90 c.o -o t ) >/dev/null 2>&1; then
+               OPENMPI_FC_EXTRA_FLAGS="${OPENMPI_FC_EXTRA_FLAGS}${OPENMPI_FC_EXTRA_FLAGS:+ }-no-pie"
+               echo "openmpi: ${C_COMPILER} objects are non-PIC and ${FC_COMPILER} links -pie; adding -no-pie"
+            fi
+         fi
+         rm -rf "${_fcp2}"
+         unset _fcp2
+
          rm -rf "${_fcp}"
          unset _fcp
       fi
@@ -2443,11 +2471,15 @@ else
          OPENMPI_CONFIGURE_COMMAND="${OPENMPI_CONFIGURE_COMMAND} --with-xpmem=${XPMEM_PATH}"
       fi
 
-      # The flag carries no spaces, so it survives the unquoted expansion of
-      # OPENMPI_CONFIGURE_COMMAND below. FCFLAGS covers the configure Fortran
-      # check; FFLAGS keeps the legacy f77 path consistent.
+      # EXPORT rather than append "FCFLAGS=..." to OPENMPI_CONFIGURE_COMMAND:
+      # that string is expanded unquoted, so a value containing a space (which
+      # it does once -no-pie is added) would word-split and hand configure a
+      # stray argument. autoconf reads FCFLAGS from the environment just the
+      # same. FFLAGS is deliberately not set -- OpenMPI 5.x warns that it
+      # ignores F77/FFLAGS and uses only FC/FCFLAGS.
       if [ -n "${OPENMPI_FC_EXTRA_FLAGS}" ]; then
-         OPENMPI_CONFIGURE_COMMAND="${OPENMPI_CONFIGURE_COMMAND} FCFLAGS=${OPENMPI_FC_EXTRA_FLAGS} FFLAGS=${OPENMPI_FC_EXTRA_FLAGS}"
+         export FCFLAGS="${FCFLAGS:+${FCFLAGS} }${OPENMPI_FC_EXTRA_FLAGS}"
+         echo "openmpi: FCFLAGS=${FCFLAGS}"
       fi
 
       echo ""
