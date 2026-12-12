@@ -369,13 +369,23 @@ LEGACY_INSTALL_GLOB="${TOP_INSTALL_PATH}/rocm-therock-afar-*"
 # (afar-${REL}-<rocm>.lua) already exist. If only the install dir is
 # present (e.g. a SIGKILL between Phase 4 and Phase 5, OR a legacy
 # install before unified naming), fall through and rebuild.
+# The modulefile glob must be FLAVOR-AGNOSTIC: a Tcl modulefile is
+# extensionless (afar-<REL>-<rocm>), so a `.lua`-only glob finds nothing on an
+# Environment Modules site, Phase 0 declines to skip, and the job goes on to
+# re-extract the whole tarball before Phase 4 refuses to overwrite. `-[0-9]*`
+# anchors on the <rocm> numeric and matches both shapes; the *.bak* filter
+# keeps a leftover backup from being mistaken for a real modulefile.
 _skip_match=""
 if [[ -d "${INSTALL_DIR}" ]]; then
    shopt -s nullglob
-   _existing_modules=( "${MODULE_DIR}"/afar-${THEROCK_AFAR_RELEASE}-*.lua )
+   _existing_modules=()
+   for _m in "${MODULE_DIR}"/afar-${THEROCK_AFAR_RELEASE}-[0-9]*; do
+      case "${_m}" in *.bak*|*~|*.orig) continue ;; esac
+      _existing_modules+=( "${_m}" )
+   done
    shopt -u nullglob
    [[ ${#_existing_modules[@]} -gt 0 ]] && _skip_match="${INSTALL_DIR} + ${_existing_modules[0]}"
-   unset _existing_modules
+   unset _existing_modules _m
 fi
 # In --stage-only mode we only download the tarball; an existing install
 # is irrelevant and must NOT short-circuit the download.
