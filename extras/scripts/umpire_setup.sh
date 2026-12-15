@@ -210,7 +210,36 @@ if [[ -n "$CRAYPE_VERSION" || -f /etc/cray-release ]]; then
    [ -z "$FC" ]  && export FC=$(which ftn)
 else
    preflight_modules "${ROCM_MODULE_NAME}" || exit $?
-   module load amdflang-new >/dev/null 2>&1 || module load amdclang
+   # Some ROCm packagings ship the AMD compilers as a SEPARATE module
+   # (amdflang-new, else amdclang) that exports CC/CXX/FC; others, including
+   # a site-provided SDK, put them straight in ${ROCM_PATH}/bin with no such
+   # module. Probe before loading: an unconditional `module load amdclang`
+   # aborts the build under set -e on the latter, even though the compilers
+   # are present and usable. Mirrors magma_setup.sh and lammps_setup.sh.
+   for _amdmod in amdflang-new amdclang; do
+      if [ "$(module --redirect -t avail "${_amdmod}" 2>/dev/null | grep -c "^${_amdmod}")" -gt 0 ]; then
+         echo "umpire: ${_amdmod} module present -> loading it for CC/CXX/FC"
+         module load "${_amdmod}"
+         break
+      fi
+   done
+   unset _amdmod
+   # BLT calls enable_language(Fortran) (blt/SetupBLT.cmake:94), so FC must
+   # be set too, not just CC and CXX: without it CMake stops at "No
+   # CMAKE_Fortran_COMPILER could be found" even though amdflang is sitting
+   # in ${ROCM_PATH}/bin. The compiler modules this replaces exported all
+   # three, which is why the gap only shows on an SDK that has no module.
+   _rb="${ROCM_PATH:-/nonexistent}/bin"
+   if [ -z "${CXX:-}" ] && [ -x "${_rb}/amdclang++" ]; then
+      echo "umpire: no AMD compiler module; taking the compilers from ${_rb}"
+      export CXX="${_rb}/amdclang++"
+      export CC="${_rb}/amdclang"
+   fi
+   if [ -z "${FC:-}" ] && [ -x "${_rb}/amdflang" ]; then
+      export FC="${_rb}/amdflang"
+      echo "umpire: FC=${FC}"
+   fi
+   unset _rb
 fi
 
 # Build under /tmp (per-job) so failed configures don't pollute the

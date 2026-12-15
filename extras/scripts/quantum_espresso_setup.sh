@@ -818,8 +818,9 @@ cat <<-EOF
 	setenv("OMPX_FORCE_SYNC_REGIONS", "1")
 	prepend_path("PATH", pathJoin(base, "bin"))
 EOF
-[ "${SDMA_WORKAROUND}" = "1" ] && \
+if [ "${SDMA_WORKAROUND}" = "1" ]; then
    echo 'setenv("LIBOMPTARGET_AMDGPU_USE_MULTIPLE_SDMA_ENGINES", "false")'
+fi
 } | ${PKG_SUDO_MOD} tee ${_QE_MODFILE}
 else
 {
@@ -843,8 +844,9 @@ setenv HSA_XNACK 1
 setenv OMPX_FORCE_SYNC_REGIONS 1
 prepend-path PATH \$base/bin
 EOF
-[ "${SDMA_WORKAROUND}" = "1" ] && \
+if [ "${SDMA_WORKAROUND}" = "1" ]; then
    echo 'setenv LIBOMPTARGET_AMDGPU_USE_MULTIPLE_SDMA_ENGINES false'
+fi
 } | ${PKG_SUDO_MOD} tee ${_QE_MODFILE}
 fi
 unset _QE_MODFILE _QE_MODFLAVOR
