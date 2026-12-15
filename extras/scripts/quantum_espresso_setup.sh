@@ -331,14 +331,40 @@ for _a in "${BLAS_LIBS}" "${LAPACK_LIBS}"; do
       _qe_needs_gfortran=1
    fi
 done
-if [ "${_qe_needs_gfortran}" = "1" ]; then
+# GCC's library directory is needed for two reasons at once: the
+# -lgfortran above, and the -lquadmath that the flang driver puts on the
+# link line by itself. An MPI wrapper built with --gcc-install-dir tells
+# clang where to find both, but a wrapper that is plain amdflang does
+# not, and ld.lld then fails with "unable to find library -lquadmath"
+# only after the entire build has compiled. Naming the directory is
+# harmless when the wrapper already handles it.
+_qm=$(gcc -print-file-name=libquadmath.so 2>/dev/null || true)
+case "${_qm}" in
+   /*) _gcc_libdir=$(dirname "${_qm}") ;;
+   *)  _gcc_libdir="" ;;
+esac
+
+_qe_gcc_libs=""
+[ -n "${_gcc_libdir}" ] && [ -d "${_gcc_libdir}" ] && _qe_gcc_libs="-L${_gcc_libdir}"
+[ "${_qe_needs_gfortran}" = "1" ] && _qe_gcc_libs="${_qe_gcc_libs:+${_qe_gcc_libs} }-lgfortran"
+
+# These flags go on BLAS_LIBS and LAPACK_LIBS, not only on LD_LIBS,
+# because QE does not use LD_LIBS everywhere. upflib links its three
+# standalone tools as
+#     $(LD) $(LDFLAGS) -o $@ ... $(LAPACK_LIBS) $(BLAS_LIBS)
+# with no LD_LIBS at all, so an LD_LIBS-only fix leaves virtual_v2.x,
+# upfconv.x and casino2upf.x failing while pw.x itself links. Repeating
+# the flags across all three variables is harmless.
+if [ -n "${_qe_gcc_libs}" ]; then
+   echo "quantum-espresso: GCC runtime libraries needed; adding '${_qe_gcc_libs}' to BLAS_LIBS, LAPACK_LIBS and LD_LIBS"
    case " ${LD_LIBS} " in
       *" -lgfortran "*) ;;
-      *) LD_LIBS="${LD_LIBS:+${LD_LIBS} }-lgfortran"
-         echo "quantum-espresso: BLAS/LAPACK carries libgfortran references; adding -lgfortran" ;;
+      *) LD_LIBS="${_qe_gcc_libs}${LD_LIBS:+ ${LD_LIBS}}" ;;
    esac
+   [ -n "${BLAS_LIBS}" ]   && BLAS_LIBS="${BLAS_LIBS} ${_qe_gcc_libs}"
+   [ -n "${LAPACK_LIBS}" ] && LAPACK_LIBS="${LAPACK_LIBS} ${_qe_gcc_libs}"
 fi
-unset _a _qe_needs_gfortran
+unset _a _qe_needs_gfortran _qm _gcc_libdir _qe_gcc_libs
 
 # ── Install-path sudo (computed EARLY, before --replace and the trap) ─
 # --replace and the EXIT-trap cleanup both rm -rf the install dir with
@@ -551,45 +577,49 @@ cd "${QE_BUILD_DIR}"
 # defaults use_openmp=0, so without it the offload build has no host
 # threading at all.
 #
-# An existing make.inc means a previous slice of this build already
-# configured, so we skip straight to make and let it resume.
-# A make.inc written by an earlier slice is only reusable if it was
-# configured the same way. Re-running configure regenerates make.inc but
-# leaves the object files, so a corrected link line costs one configure
-# rather than a whole rebuild.
-_qe_norm() { printf '%s' "$*" | tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//'; }
-_qe_reconfigure=1
-if [ -f "${QE_BUILD_DIR}/make.inc" ]; then
-   _cached_ld=$(sed -n 's/^LD_LIBS *= *//p' "${QE_BUILD_DIR}/make.inc" | head -1)
-   if [ "$(_qe_norm "${_cached_ld}")" = "$(_qe_norm "${LD_LIBS}")" ]; then
-      echo "quantum-espresso: make.inc present and matching; skipping configure (resuming an interrupted build)"
-      _qe_reconfigure=0
-   else
-      echo "quantum-espresso: make.inc LD_LIBS='${_cached_ld}' != '${LD_LIBS}'; re-running configure"
-   fi
-fi
-if [ "${_qe_reconfigure}" = "0" ]; then
-   :
-else
-   CONFIGURE_ARGS=(
-      "ARCH=amdflang"
-      "--prefix=${INSTALL_PATH}"
-      "--enable-parallel"
-      "--enable-openmp"
-      "--with-gpu=openmp"
-      "--enable-omp_mpi_gpu"
-      "--with-rocm=${ROCM_PATH}"
-      "--with-omp_many_fft=yes"
-      "--with-gpu_arch=${QE_GPU_ARCH}"
-   )
-   [ -n "${BLAS_LIBS}" ]   && CONFIGURE_ARGS+=("BLAS_LIBS=${BLAS_LIBS}")
-   [ -n "${LAPACK_LIBS}" ] && CONFIGURE_ARGS+=("LAPACK_LIBS=${LAPACK_LIBS}")
-   [ -n "${LD_LIBS}" ]     && CONFIGURE_ARGS+=("LD_LIBS=${LD_LIBS}")
+# A make.inc left by an earlier slice is reusable only if it was
+# configured exactly the same way. Re-running configure regenerates
+# make.inc but leaves the object files, so a corrected link line costs
+# one configure rather than a whole rebuild.
+#
+# The comparison is against the WHOLE configure argument list, recorded
+# in a stamp file, rather than against a few variables read back out of
+# make.inc. Checking a hand-picked subset is how a corrected BLAS_LIBS
+# once slipped through: LD_LIBS still matched, the resume path declared
+# make.inc current, and the build relinked with the stale settings.
+CONFIGURE_ARGS=(
+   "ARCH=amdflang"
+   "--prefix=${INSTALL_PATH}"
+   "--enable-parallel"
+   "--enable-openmp"
+   "--with-gpu=openmp"
+   "--enable-omp_mpi_gpu"
+   "--with-rocm=${ROCM_PATH}"
+   "--with-omp_many_fft=yes"
+   "--with-gpu_arch=${QE_GPU_ARCH}"
+)
+[ -n "${BLAS_LIBS}" ]   && CONFIGURE_ARGS+=("BLAS_LIBS=${BLAS_LIBS}")
+[ -n "${LAPACK_LIBS}" ] && CONFIGURE_ARGS+=("LAPACK_LIBS=${LAPACK_LIBS}")
+[ -n "${LD_LIBS}" ]     && CONFIGURE_ARGS+=("LD_LIBS=${LD_LIBS}")
 
+_qe_stamp="${QE_BUILD_DIR}/.qe-configure-args"
+_qe_reconfigure=1
+if [ -f "${QE_BUILD_DIR}/make.inc" ] && [ -f "${_qe_stamp}" ] \
+   && [ "$(cat "${_qe_stamp}")" = "${CONFIGURE_ARGS[*]}" ]; then
+   echo "quantum-espresso: make.inc matches the intended configure; skipping it (resuming an interrupted build)"
+   _qe_reconfigure=0
+elif [ -f "${QE_BUILD_DIR}/make.inc" ]; then
+   echo "quantum-espresso: configure arguments changed since make.inc was written; re-running configure"
+   echo "  was: $(cat "${_qe_stamp}" 2>/dev/null || echo '<no stamp from an older run>')"
+   echo "  now: ${CONFIGURE_ARGS[*]}"
+fi
+
+if [ "${_qe_reconfigure}" = "1" ]; then
    echo "quantum-espresso: ./configure ${CONFIGURE_ARGS[*]}"
    ./configure "${CONFIGURE_ARGS[@]}"
+   printf '%s' "${CONFIGURE_ARGS[*]}" > "${_qe_stamp}"
 fi
-unset _qe_reconfigure _cached_ld
+unset _qe_reconfigure _qe_stamp
 
 # ── Build + install ──────────────────────────────────────────────────
 # make is naturally resumable, which is what makes a walltime-capped
