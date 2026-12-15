@@ -424,7 +424,7 @@ preflight_modules "${REQUIRED_MODULES[@]}" || exit $?
 # bundling it under ${ROCM_PATH}/lib/llvm, in which case hipcc cannot
 # find clang++ until amdclang is loaded. Probe + load only when present
 # rather than hard-requiring it. Mirrors magma_setup.sh.
-if module --redirect -t avail amdclang 2>/dev/null | grep -qi '^amdclang'; then
+if [ "$(module --redirect -t avail amdclang 2>/dev/null | grep -ci '^amdclang' || true)" -gt 0 ]; then
    echo "preflight: amdclang module present -> loading it for the hipcc toolchain"
    module load amdclang
 fi

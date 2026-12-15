@@ -322,7 +322,12 @@ fi
 _qe_needs_gfortran=0
 for _a in "${BLAS_LIBS}" "${LAPACK_LIBS}"; do
    case "${_a}" in *.a) [ -f "${_a}" ] || continue ;; *) continue ;; esac
-   if nm -g --undefined-only "${_a}" 2>/dev/null | grep -q '_gfortran_'; then
+   # Counting rather than `grep -q` is deliberate under `set -o pipefail`:
+   # grep -q exits at the first match and closes the pipe, nm then dies of
+   # SIGPIPE (141), and pipefail reports the whole pipeline as failed -- which
+   # reads as "no gfortran needed" and silently drops the fix. grep -c consumes
+   # all of nm's output, so the producer always exits 0.
+   if [ "$(nm -g --undefined-only "${_a}" 2>/dev/null | grep -c '_gfortran_' || true)" -gt 0 ]; then
       _qe_needs_gfortran=1
    fi
 done
@@ -492,7 +497,7 @@ if ! command -v mpif90 >/dev/null 2>&1; then
    echo "MPI module ${MPI_MODULE} did not put mpif90 on PATH, aborting..."
    exit 1
 fi
-if ! mpif90 --version 2>&1 | grep -qE "flang version|AMD AFAR"; then
+if [ "$(mpif90 --version 2>&1 | grep -cE "flang version|AMD AFAR" || true)" -eq 0 ]; then
    echo "ERROR: mpif90 does not wrap amdflang:" >&2
    mpif90 --version 2>&1 | head -2 >&2
    echo "       The OpenMP-offload port needs amdflang; pick an MPI built with it" >&2
