@@ -132,7 +132,7 @@ usage()
    echo "  --openblas-path [ OPENBLAS_PATH ] prefix of an OpenBLAS install; its static archive is used for both BLAS and LAPACK"
    echo "  --blas-libs [ BLAS_LIBS ] explicit BLAS_LIBS value, overrides --openblas-path"
    echo "  --lapack-libs [ LAPACK_LIBS ] explicit LAPACK_LIBS value, overrides --openblas-path"
-   echo "  --ld-libs [ LD_LIBS ] extra libraries for the end of the link line; -lgfortran is added automatically when the BLAS needs it"
+   echo "  --ld-libs [ LD_LIBS ] extra libraries for the end of the link line; a libgfortran shim is added automatically when the BLAS needs it"
    echo "  --source-path [ SOURCE_PATH_INPUT ] existing checkout to copy the build tree from; default is a fresh clone into a temp dir"
    echo "  --build-path [ BUILD_PATH_INPUT ] persistent in-tree build dir, so a build cut short by a walltime cap resumes; default is a temp dir"
    echo "  --sdma-workaround [ auto|0|1 ] set LIBOMPTARGET_AMDGPU_USE_MULTIPLE_SDMA_ENGINES=false in the modulefile, default $SDMA_WORKAROUND"
@@ -331,40 +331,19 @@ for _a in "${BLAS_LIBS}" "${LAPACK_LIBS}"; do
       _qe_needs_gfortran=1
    fi
 done
-# GCC's library directory is needed for two reasons at once: the
-# -lgfortran above, and the -lquadmath that the flang driver puts on the
-# link line by itself. An MPI wrapper built with --gcc-install-dir tells
-# clang where to find both, but a wrapper that is plain amdflang does
-# not, and ld.lld then fails with "unable to find library -lquadmath"
-# only after the entire build has compiled. Naming the directory is
-# harmless when the wrapper already handles it.
+# GCC's library directory still has to be named even when we avoid
+# libgfortran, because the flang driver emits -lquadmath by itself. An
+# MPI wrapper built with --gcc-install-dir tells clang where to find it,
+# but a wrapper that is plain amdflang does not, and ld.lld then fails
+# with "unable to find library -lquadmath" after the whole build has
+# compiled. Naming the directory is harmless when the wrapper handles it.
 _qm=$(gcc -print-file-name=libquadmath.so 2>/dev/null || true)
 case "${_qm}" in
-   /*) _gcc_libdir=$(dirname "${_qm}") ;;
-   *)  _gcc_libdir="" ;;
+   /*) QE_GCC_LIBDIR=$(dirname "${_qm}") ;;
+   *)  QE_GCC_LIBDIR="" ;;
 esac
-
-_qe_gcc_libs=""
-[ -n "${_gcc_libdir}" ] && [ -d "${_gcc_libdir}" ] && _qe_gcc_libs="-L${_gcc_libdir}"
-[ "${_qe_needs_gfortran}" = "1" ] && _qe_gcc_libs="${_qe_gcc_libs:+${_qe_gcc_libs} }-lgfortran"
-
-# These flags go on BLAS_LIBS and LAPACK_LIBS, not only on LD_LIBS,
-# because QE does not use LD_LIBS everywhere. upflib links its three
-# standalone tools as
-#     $(LD) $(LDFLAGS) -o $@ ... $(LAPACK_LIBS) $(BLAS_LIBS)
-# with no LD_LIBS at all, so an LD_LIBS-only fix leaves virtual_v2.x,
-# upfconv.x and casino2upf.x failing while pw.x itself links. Repeating
-# the flags across all three variables is harmless.
-if [ -n "${_qe_gcc_libs}" ]; then
-   echo "quantum-espresso: GCC runtime libraries needed; adding '${_qe_gcc_libs}' to BLAS_LIBS, LAPACK_LIBS and LD_LIBS"
-   case " ${LD_LIBS} " in
-      *" -lgfortran "*) ;;
-      *) LD_LIBS="${_qe_gcc_libs}${LD_LIBS:+ ${LD_LIBS}}" ;;
-   esac
-   [ -n "${BLAS_LIBS}" ]   && BLAS_LIBS="${BLAS_LIBS} ${_qe_gcc_libs}"
-   [ -n "${LAPACK_LIBS}" ] && LAPACK_LIBS="${LAPACK_LIBS} ${_qe_gcc_libs}"
-fi
-unset _a _qe_needs_gfortran _qm _gcc_libdir _qe_gcc_libs
+QE_NEEDS_GF_SHIM=${_qe_needs_gfortran}
+unset _a _qe_needs_gfortran _qm
 
 # ── Install-path sudo (computed EARLY, before --replace and the trap) ─
 # --replace and the EXIT-trap cleanup both rm -rf the install dir with
@@ -565,6 +544,85 @@ else
    cp -a "${SRC}" "${QE_BUILD_DIR}"
 fi
 cd "${QE_BUILD_DIR}"
+
+# ── GCC runtime symbols, without linking libgfortran ─────────────────
+# An OpenBLAS compiled with gfortran leaves exactly two libgfortran
+# references in its netlib LAPACK members: _gfortran_concat_string, from
+# the character arguments in dhseqr/dormhr/sgesvd and friends, and
+# _gfortran_etime. The obvious answer, adding -lgfortran, is WRONG here
+# and fails silently: libgfortran also defines Fortran I/O entry points
+# that flang's own statically linked runtime provides, and the dynamic
+# library wins at run time. The visible symptom is that namelist input
+# stops working -- `celldm(1) = 10.20` is ignored while scalars on the
+# same line are read, iostat stays 0, and pw.x then dies in iosys with
+# "invalid lattice parameters". Measured: the same binary built without
+# -lgfortran reads celldm(1) = 10.2000, with it reads 0.0000, on both
+# the AFAR 24.4.0 and site ROCm 10.1.0 compilers.
+#
+# Linking libgfortran statically would avoid the interposition, because
+# the linker would extract only the members that resolve the two
+# symbols, but RHEL 9 ships no libgfortran.a. So we supply the two
+# entry points ourselves: concat_string reimplements libgfortran's
+# runtime/string.c, and etime is a stub because only LAPACK's unused
+# SECOND/DSECND timing helpers reference it.
+QE_GF_SHIM=""
+if [ "${QE_NEEDS_GF_SHIM}" = "1" ]; then
+   cat > "${QE_BUILD_DIR}/gfortran_shim.c" <<'SHIM'
+#include <string.h>
+#include <stddef.h>
+
+/* Fortran character assignment: copy s1 then s2 into dest, truncating at
+ * destlen and blank-padding the remainder. gfc_charlen_type is ptrdiff_t
+ * on this target. Mirrors libgfortran runtime/string.c. */
+void _gfortran_concat_string (ptrdiff_t destlen, char *dest,
+                              ptrdiff_t len1, const char *s1,
+                              ptrdiff_t len2, const char *s2)
+{
+   if (len1 >= destlen) { memcpy (dest, s1, (size_t) destlen); return; }
+   memcpy (dest, s1, (size_t) len1);
+   dest += len1; destlen -= len1;
+   if (len2 >= destlen) { memcpy (dest, s2, (size_t) destlen); return; }
+   memcpy (dest, s2, (size_t) len2);
+   memset (dest + len2, ' ', (size_t) (destlen - len2));
+}
+
+/* Referenced only by LAPACK's SECOND/DSECND, which QE does not call.
+ * Deliberately does not touch the array descriptor, whose layout is a
+ * libgfortran internal. */
+float _gfortran_etime (void *t) { (void) t; return 0.0f; }
+SHIM
+   # An ARCHIVE, not a bare object. These flags land on both BLAS_LIBS and
+   # LAPACK_LIBS, and upflib links its tools with `$(LAPACK_LIBS)
+   # $(BLAS_LIBS)`, so the shim appears on the link line twice. A plain .o
+   # is always included and the second copy is a duplicate-symbol error;
+   # an archive member is pulled in only to resolve an undefined symbol,
+   # so naming it twice is harmless.
+   QE_GF_SHIM="${QE_BUILD_DIR}/libgfshim.a"
+   ${CC:-amdclang} -O2 -fPIC -c "${QE_BUILD_DIR}/gfortran_shim.c" \
+      -o "${QE_BUILD_DIR}/gfortran_shim.o" ||
+      { echo "ERROR: could not compile the libgfortran shim" >&2; exit 1; }
+   rm -f "${QE_GF_SHIM}"
+   ar rcs "${QE_GF_SHIM}" "${QE_BUILD_DIR}/gfortran_shim.o" ||
+      { echo "ERROR: could not archive the libgfortran shim" >&2; exit 1; }
+   echo "quantum-espresso: built ${QE_GF_SHIM} to supply _gfortran_concat_string and _gfortran_etime without libgfortran"
+fi
+
+# These go on BLAS_LIBS and LAPACK_LIBS, not only on LD_LIBS, because QE
+# does not use LD_LIBS everywhere: upflib links its three standalone
+# tools as `$(LD) $(LDFLAGS) -o $@ ... $(LAPACK_LIBS) $(BLAS_LIBS)` with
+# no LD_LIBS at all, so an LD_LIBS-only fix leaves virtual_v2.x,
+# upfconv.x and casino2upf.x failing while pw.x links. Repeating them is
+# harmless.
+_qe_extra=""
+[ -n "${QE_GCC_LIBDIR}" ] && [ -d "${QE_GCC_LIBDIR}" ] && _qe_extra="-L${QE_GCC_LIBDIR}"
+[ -n "${QE_GF_SHIM}" ] && _qe_extra="${_qe_extra:+${_qe_extra} }${QE_GF_SHIM}"
+if [ -n "${_qe_extra}" ]; then
+   echo "quantum-espresso: appending '${_qe_extra}' to BLAS_LIBS, LAPACK_LIBS and LD_LIBS"
+   LD_LIBS="${_qe_extra}${LD_LIBS:+ ${LD_LIBS}}"
+   [ -n "${BLAS_LIBS}" ]   && BLAS_LIBS="${BLAS_LIBS} ${_qe_extra}"
+   [ -n "${LAPACK_LIBS}" ] && LAPACK_LIBS="${LAPACK_LIBS} ${_qe_extra}"
+fi
+unset _qe_extra
 
 # ── Configure ────────────────────────────────────────────────────────
 # Flag spellings follow this branch's configure, NOT the AMD slide deck
