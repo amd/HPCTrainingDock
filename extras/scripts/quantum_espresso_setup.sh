@@ -83,6 +83,9 @@ MPI_MODULE="openmpi"
 OPENBLAS_PATH=""
 BLAS_LIBS=""
 LAPACK_LIBS=""
+# Extra libraries appended to the link line. QE puts LD_LIBS last, after
+# all its own archives, which is where a BLAS's own runtime belongs.
+LD_LIBS=""
 
 # --source-path / --build-path keep the checkout OUT of /tmp so a build
 # can RESUME after being cut short. That is required wherever the batch
@@ -129,6 +132,7 @@ usage()
    echo "  --openblas-path [ OPENBLAS_PATH ] prefix of an OpenBLAS install; its static archive is used for both BLAS and LAPACK"
    echo "  --blas-libs [ BLAS_LIBS ] explicit BLAS_LIBS value, overrides --openblas-path"
    echo "  --lapack-libs [ LAPACK_LIBS ] explicit LAPACK_LIBS value, overrides --openblas-path"
+   echo "  --ld-libs [ LD_LIBS ] extra libraries for the end of the link line; -lgfortran is added automatically when the BLAS needs it"
    echo "  --source-path [ SOURCE_PATH_INPUT ] existing checkout to copy the build tree from; default is a fresh clone into a temp dir"
    echo "  --build-path [ BUILD_PATH_INPUT ] persistent in-tree build dir, so a build cut short by a walltime cap resumes; default is a temp dir"
    echo "  --sdma-workaround [ auto|0|1 ] set LIBOMPTARGET_AMDGPU_USE_MULTIPLE_SDMA_ENGINES=false in the modulefile, default $SDMA_WORKAROUND"
@@ -197,6 +201,11 @@ do
       "--lapack-libs")
           shift
           LAPACK_LIBS=${1}
+          reset-last
+          ;;
+      "--ld-libs")
+          shift
+          LD_LIBS=${1}
           reset-last
           ;;
       "--module-path")
@@ -300,6 +309,31 @@ if [ -n "${OPENBLAS_PATH}" ]; then
    [ -z "${LAPACK_LIBS}" ] && LAPACK_LIBS="${_ob_archive}"
    unset _ob_archive
 fi
+
+# A BLAS/LAPACK compiled with gfortran leaves libgfortran runtime calls in
+# its netlib LAPACK members -- _gfortran_concat_string from the character
+# arguments in dhseqr/dormhr/sgesvd and friends, plus _gfortran_etime.
+# amdflang links its own Fortran runtime and not libgfortran, so ld.lld
+# reports those undefined at the very end of an otherwise complete build.
+# Only these few stateless utility routines are involved, so naming
+# libgfortran on the link line is enough; it is not a general invitation
+# to mix Fortran runtimes. Probing the archive rather than assuming keeps
+# this a no-op for a BLAS that was built with flang or has no LAPACK.
+_qe_needs_gfortran=0
+for _a in "${BLAS_LIBS}" "${LAPACK_LIBS}"; do
+   case "${_a}" in *.a) [ -f "${_a}" ] || continue ;; *) continue ;; esac
+   if nm -g --undefined-only "${_a}" 2>/dev/null | grep -q '_gfortran_'; then
+      _qe_needs_gfortran=1
+   fi
+done
+if [ "${_qe_needs_gfortran}" = "1" ]; then
+   case " ${LD_LIBS} " in
+      *" -lgfortran "*) ;;
+      *) LD_LIBS="${LD_LIBS:+${LD_LIBS} }-lgfortran"
+         echo "quantum-espresso: BLAS/LAPACK carries libgfortran references; adding -lgfortran" ;;
+   esac
+fi
+unset _a _qe_needs_gfortran
 
 # ── Install-path sudo (computed EARLY, before --replace and the trap) ─
 # --replace and the EXIT-trap cleanup both rm -rf the install dir with
@@ -514,8 +548,23 @@ cd "${QE_BUILD_DIR}"
 #
 # An existing make.inc means a previous slice of this build already
 # configured, so we skip straight to make and let it resume.
+# A make.inc written by an earlier slice is only reusable if it was
+# configured the same way. Re-running configure regenerates make.inc but
+# leaves the object files, so a corrected link line costs one configure
+# rather than a whole rebuild.
+_qe_norm() { printf '%s' "$*" | tr -s '[:space:]' ' ' | sed -e 's/^ //' -e 's/ $//'; }
+_qe_reconfigure=1
 if [ -f "${QE_BUILD_DIR}/make.inc" ]; then
-   echo "quantum-espresso: make.inc present; skipping configure (resuming an interrupted build)"
+   _cached_ld=$(sed -n 's/^LD_LIBS *= *//p' "${QE_BUILD_DIR}/make.inc" | head -1)
+   if [ "$(_qe_norm "${_cached_ld}")" = "$(_qe_norm "${LD_LIBS}")" ]; then
+      echo "quantum-espresso: make.inc present and matching; skipping configure (resuming an interrupted build)"
+      _qe_reconfigure=0
+   else
+      echo "quantum-espresso: make.inc LD_LIBS='${_cached_ld}' != '${LD_LIBS}'; re-running configure"
+   fi
+fi
+if [ "${_qe_reconfigure}" = "0" ]; then
+   :
 else
    CONFIGURE_ARGS=(
       "ARCH=amdflang"
@@ -530,10 +579,12 @@ else
    )
    [ -n "${BLAS_LIBS}" ]   && CONFIGURE_ARGS+=("BLAS_LIBS=${BLAS_LIBS}")
    [ -n "${LAPACK_LIBS}" ] && CONFIGURE_ARGS+=("LAPACK_LIBS=${LAPACK_LIBS}")
+   [ -n "${LD_LIBS}" ]     && CONFIGURE_ARGS+=("LD_LIBS=${LD_LIBS}")
 
    echo "quantum-espresso: ./configure ${CONFIGURE_ARGS[*]}"
    ./configure "${CONFIGURE_ARGS[@]}"
 fi
+unset _qe_reconfigure _cached_ld
 
 # ── Build + install ──────────────────────────────────────────────────
 # make is naturally resumable, which is what makes a walltime-capped
