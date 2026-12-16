@@ -2306,10 +2306,15 @@ else
       cd ..
       rm -rf pytorch_build
 
-      if [[ "${USER}" != "root" ]] && [ -n "${SUDO}" ]; then
+      case "${INSTALL_PATH}" in
+         /opt/*|/usr/*|/system/*) _sys_install=1 ;;
+         *)                       _sys_install=0 ;;
+      esac
+      if [[ "${USER}" != "root" ]] && [ -n "${SUDO}" ] && [ "${_sys_install}" == "1" ]; then
          ${SUDO} find ${INSTALL_PATH} -type f -execdir chown root:root "{}" +
          ${SUDO} find ${INSTALL_PATH} -type d -execdir chown root:root "{}" +
       fi
+      unset _sys_install
 
       if [[ "${USER}" != "root" ]]; then
          ${SUDO} chmod go-w ${INSTALL_PATH}
@@ -5167,10 +5172,15 @@ print('  torch.cuda.is_available() =', torch.cuda.is_available())
       rm -rf pytorch_build
 
 
-      if [[ "${USER}" != "root" ]] && [ -n "${SUDO}" ]; then
+      case "${INSTALL_PATH}" in
+         /opt/*|/usr/*|/system/*) _sys_install=1 ;;
+         *)                       _sys_install=0 ;;
+      esac
+      if [[ "${USER}" != "root" ]] && [ -n "${SUDO}" ] && [ "${_sys_install}" == "1" ]; then
          ${SUDO} find ${INSTALL_PATH} -type f -execdir chown root:root "{}" +
          ${SUDO} find ${INSTALL_PATH} -type d -execdir chown root:root "{}" +
       fi
+      unset _sys_install
 
       if [[ "${USER}" != "root" ]]; then
          ${SUDO} chmod go-w ${INSTALL_PATH}
