@@ -5196,10 +5196,22 @@ print('  torch.cuda.is_available() =', torch.cuda.is_available())
 fi
 
 # create a module file for pytorch
-#
-# Modulefile-write sudo: canonical PKG_SUDO pattern (job 8063 audit;
-# see netcdf_setup.sh for the lying-probe failure mode this replaces).
-PKG_SUDO_MOD=$([ "${EUID:-$(id -u)}" -eq 0 ] && echo "" || echo "sudo")
+if [ "${EUID:-$(id -u)}" -eq 0 ]; then
+   PKG_SUDO_MOD=""
+else
+   _mod_probe="${MODULE_PATH}"
+   while [ -n "${_mod_probe}" ] && [ "${_mod_probe}" != "/" ] && [ ! -d "${_mod_probe}" ]; do
+      _mod_probe="$(dirname "${_mod_probe}")"
+   done
+   if [ -w "${_mod_probe}" ]; then
+      PKG_SUDO_MOD=""
+      echo "pytorch: ${_mod_probe} is writable -- writing modulefiles under ${MODULE_PATH} without sudo"
+   else
+      PKG_SUDO_MOD="sudo"
+      echo "pytorch: ${_mod_probe} is not writable -- using sudo to write modulefiles under ${MODULE_PATH}"
+   fi
+   unset _mod_probe
+fi
 ${PKG_SUDO_MOD} mkdir -p ${MODULE_PATH}
 
 # Companion package (torchvision / torchaudio / pillow) PYTHONPATH
