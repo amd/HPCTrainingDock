@@ -46,25 +46,23 @@ set -eo pipefail
 # it (strip-components=1) into a versioned install dir,
 # /opt/AMDuProf_<MAJOR>.<MINOR>-<BUILD>/, so multiple versions can coexist.
 #
-# SHARED-TREE INSTALL on this cluster (Ubuntu 22.04 nodes). The exposed
-# Lmod category is `base` (NOT LinuxPlus), so the modulefile must land in
+# SHARED-TREE INSTALL: for a shared/NFS deployment the exposed Lmod
+# category is `base` (NOT LinuxPlus), so the modulefile must land in
 # base/<tool>/<version>.lua exactly like the miniconda3 / paraview /
-# fp64monitor tool modules:
+# fp64monitor tool modules. Point the install and module dirs at your
+# shared tree, e.g.:
 #   ./uprof_setup.sh --build-uprof 1 \
-#       --install-path /shared/apps/ubuntu/opt/AMDuProf_5.3-518 \
-#       --module-path  /shared/apps/modules/ubuntu/lmodfiles/base/uprof
-# After the 24.04 migration the roots become /nfsapps/opt and
-# /nfsapps/modules/base respectively (same flags, different roots).
+#       --install-path /shared/apps/opt/AMDuProf_5.3-518 \
+#       --module-path  /shared/apps/modules/lmodfiles/base/uprof
 
 # Variables controlling setup process
 UPROF_VERSION=5.3-518
 TARBALL_URL_INPUT=""
 TARBALL_FILE_INPUT=""
 # INSTALL_PATH_INPUT: full install dir override. Empty -> the local
-# default /opt/AMDuProf_<MAJOR.MINOR-BUILD>. On this cluster the shared
-# location is /shared/apps/ubuntu/opt/AMDuProf_<ver> for the current
-# Ubuntu 22.04 nodes (and /nfsapps/opt/AMDuProf_<ver> after the 24.04
-# migration); pass it via --install-path.
+# default /opt/AMDuProf_<MAJOR.MINOR-BUILD>. For a shared deployment set it
+# to a location on your shared tree (e.g. /shared/apps/opt/AMDuProf_<ver>)
+# and pass it via --install-path.
 INSTALL_PATH_INPUT=""
 # INSTALL_PATH_PARENT_INPUT: parent-dir form (used by main_setup.sh, which
 # stays version-agnostic). When set (and --install-path is not), the script

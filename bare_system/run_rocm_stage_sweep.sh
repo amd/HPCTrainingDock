@@ -1,13 +1,13 @@
 #!/bin/bash
 #
-# run_rocm_stage_sweep.sh - Phase A submitter (run ON AAC6).
+# run_rocm_stage_sweep.sh - Phase A submitter (run on the build host).
 #
 # Submits run_rocm_stage_sweep.sbatch to sh5_cpx_admin_long, sizing --time by
 # token count: numeric tokens are full almalinux-9.6 docker builds (~95 min);
 # therock/afar tokens are just a download into STAGE_DIR (~5 min).
 #
-# After it completes, run Phase B on AAC7:
-#   run_rocm_extract_sweep.sh --from <aac6-host>:<STAGE_DIR>
+# After it completes, run Phase B on the Cray host:
+#   run_rocm_extract_sweep.sh --from <build-host>:<STAGE_DIR>
 
 set -uo pipefail
 
@@ -39,9 +39,9 @@ Usage: $0 --rocm-versions "v1 v2 ..." --stage-dir DIR [opts]
   --rocm-versions "..."        space/comma list of tokens (7.2.3, therock-7.12.0,
                                therock-afar-23.2.1, therock-afar-23.3.0, ...). REQUIRED.
   --stage-dir DIR              where tarballs + manifest.tsv are deposited (must be
-                               reachable by AAC7's rsync pull). REQUIRED.
+                               reachable by the Cray host's rsync pull). REQUIRED.
   --partition NAME             default ${PARTITION}
-  --distro/--distro-version    numeric-build distro (default ${DISTRO} ${DISTRO_VERSION}; AAC7-ABI)
+  --distro/--distro-version    numeric-build distro (default ${DISTRO} ${DISTRO_VERSION}; target-host ABI)
   --amdgpu-gfxmodel GFX        default ${AMDGPU_GFXMODEL}
   --therock-amdgpu-family FAM  default ${THEROCK_AMDGPU_FAMILY}
   --build-top-install-path P   numeric build install root (default ${BUILD_TOP_INSTALL_PATH})
@@ -113,7 +113,7 @@ SBATCH_FILE="${REPO_ROOT}/bare_system/run_rocm_stage_sweep.sbatch"
 
 cat <<EOF
 ==================================================================
- ROCm STAGE sweep submitter (Phase A, AAC6)
+ ROCm STAGE sweep submitter (Phase A, build host)
 ==================================================================
  Tokens (${#ARR[@]}):  ${ARR[*]}
    numeric (${N_NUM}), download (${N_DL})

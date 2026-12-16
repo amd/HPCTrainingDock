@@ -8,7 +8,7 @@
 LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
 
 # Variables controlling setup process
-: ${ROCM_VERSION:="6.0"}
+: ${ROCM_VERSION:="7.2.4"}
 # Delta-release support: when set, the named ROCm version is installed FIRST and
 # then ${ROCM_VERSION} is layered on top, merged into /opt/rocm-${ROCM_VERSION}.
 # See: ROCm 7.2.2 release notes (https://github.com/ROCm/ROCm/releases/tag/rocm-7.2.2)

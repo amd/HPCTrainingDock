@@ -574,7 +574,7 @@ if [ -n "${SITE}" ]; then
          _SITE_TOP_MODULE="/shared/apps/modules/ubuntu/lmodfiles"
          ;;
       shareddata)
-         # AAC7 (HPE/Cray) shared tree. Mirrors run_rocm_build_sweep.sh's
+         # Cray/HPE shared tree. Mirrors run_rocm_build_sweep.sh's
          # `shareddata` preset so the SDK build and the rocmplus install
          # land on the same tree.
          _SITE_TOP_INSTALL="/shareddata/opt"
@@ -792,10 +792,10 @@ if [ -z "${ROCM_VERSION}" ]; then
       echo "Using detected ROCm version: ${ROCM_VERSION}"
    else
       echo "WARNING: ROCm version not specified and no ROCm module detected."
-      echo -n "         Proceed with default ROCm version 6.2.0? [y/N] (timeout 60s, default N) "
+      echo -n "         Proceed with default ROCm version 7.2.4? [y/N] (timeout 60s, default N) "
       read -r -t 60 REPLY || true
       if [[ "${REPLY}" =~ ^[Yy]$ ]]; then
-         ROCM_VERSION="6.2.0"
+         ROCM_VERSION="7.2.4"
          echo "         Using default ROCm version ${ROCM_VERSION}"
       else
          echo "Aborting. Please load a ROCm module or specify --rocm-version."
@@ -2753,7 +2753,7 @@ run_and_log_versioned hypre extras/scripts/hypre_setup.sh ${COMMON_OPTIONS} --bu
 # the ROCm rocFFT backend. On a Cray that is the from-source mpich-wrappers
 # (PrgEnv MPI); else cray-mpich. The leaf default MPI module is "openmpi"
 # (absent on Cray -> preflight SKIP), so thread the right one. Non-Cray
-# systems (e.g. AAC6 with the ROCm-aware OpenMPI) fall through to the leaf
+# systems (e.g. those with the ROCm-aware OpenMPI) fall through to the leaf
 # default (openmpi), which is the tested build path.
 HEFFTE_MPI_OPTS=""
 if [ -n "${MPICH_DIR:-}" ] && [ -d "${MPICH_DIR}/bin" ]; then
@@ -3050,7 +3050,7 @@ unset _vllm_req_versions _req_ver _pyt_ver _pyt_args _label _label_suffix _vllm_
 
 # Primus (AMD-AGI): CLI-launcher module, independent of the pytorch build. The
 # leaf installs the primus-cli wheel + release-pinned backend sources and pulls
-# the rocm/primus image into an Apptainer SIF (AAC6 has no Docker). Default OFF
+# the rocm/primus image into an Apptainer SIF (where Docker is unavailable). Default OFF
 # (BUILD_PRIMUS=0); enable with --packages primus or BUILD_PRIMUS=1. No version
 # token wiring (PKG_VERSIONS_REQ) -- pin the release via --primus-version /
 # --primus-image-tag on the leaf if a non-default release is needed.

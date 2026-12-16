@@ -284,7 +284,7 @@ ${SUDO} chmod 755 ${INSTALL_PATH}/bin/zellij
 # footprint when many users keep sessions alive.
 _cfg="${ZELLIJ_BUILD_ROOT}/example-config.kdl"
 cat > "${_cfg}" <<'KDL'
-// Example Zellij config for AAC6 -- OPT-IN.
+// Example Zellij config -- OPT-IN.
 // Copy to ~/.config/zellij/config.kdl (or `module load zellij` and run
 // `zellij setup --dump-config > ~/.config/zellij/config.kdl` to start from
 // the full upstream default) and edit to taste.
@@ -301,7 +301,7 @@ mouse_mode true
 // the login-node memory footprint without limit.
 scroll_buffer_size 10000
 
-// NOTE: the built-in web_server is intentionally left OFF on AAC6. Attach
+// NOTE: the built-in web_server is intentionally left OFF. Attach
 // over the normal SSH + 2FA path instead.
 KDL
 ${SUDO} cp "${_cfg}" ${INSTALL_PATH}/share/zellij/example-config.kdl

@@ -19,7 +19,7 @@ else
 fi
 MODULE_PATH=/etc/lmod/modules/ROCm/amdflang-new
 BUILD_FLANGNEW=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 # amdflang-new (the AFAR Fortran drop) is a compiler that belongs BESIDE
 # the SDK it targets, and this site installs it under the rocmplus-<version>
 # tree (a sibling of, not inside, the rocm-<version> SDK). Both the install

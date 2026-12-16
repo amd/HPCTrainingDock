@@ -47,7 +47,7 @@ preflight_modules() {
 AMDGPU_GFXMODEL_INPUT=""
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/likwid
 BUILD_LIKWID=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 LIKWID_VERSION="5.5.2"
 LIKWID_PATH=/opt/rocmplus-${ROCM_VERSION}/likwid-v${LIKWID_VERSION}
 LIKWID_PATH_INPUT=""
@@ -651,7 +651,7 @@ if true; then
    # ROCm prereq: accept rocm-new/<ver> OR rocm/<ver>. Under PrgEnv-amd-new
    # the loaded ROCm module is rocm-new/<ver>, not rocm/<ver>, so a plain
    # `prereq rocm/<ver>` fails there. Widen only when a rocm-new modulefile
-   # is discoverable on MODULEPATH (AAC7 / TheRock site); stock sites (AAC6)
+   # is discoverable on MODULEPATH (TheRock / Cray PrgEnv site); stock sites
    # keep the plain rocm/<ver> prereq. Mirrors hipifly/hdf5/petsc.
    rocm_new_available() {
       local _d _OIFS="${IFS}"; IFS=":"

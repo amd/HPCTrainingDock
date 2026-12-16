@@ -40,7 +40,7 @@ set -eo pipefail
 # Variables controlling setup process
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/mpich-wrappers
 BUILD_MPICH_WRAPPERS=0
-ROCM_VERSION=23.1.0
+ROCM_VERSION=7.2.4
 ROCM_MODULE=""          # rocm modulefile name to (re)load for amdflang; auto-derived when empty
 # --amd-install: full path to the rocm SDK install dir (e.g.
 # /nfsapps/opt/rocm-7.2.3). When set, build module-free against

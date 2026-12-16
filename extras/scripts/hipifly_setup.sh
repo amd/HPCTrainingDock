@@ -23,7 +23,7 @@ MODULE_PATH=/etc/lmod/modules/misc/hipifly
 BUILD_HIPIFLY=1
 HIPIFLY_MODULE=0
 HIPIFLY_HEADER_PATH=`pwd`
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 HIPIFLY_PATH=/opt/rocmplus-${ROCM_VERSION}/hipifly
 HIPIFLY_PATH_INPUT=""
 # --replace 1: rm -rf prior install dir + dev.lua before build.
@@ -361,9 +361,9 @@ else
    # in under the alias name. Tcl `prereq` with several names is satisfied if
    # ANY is loaded; Lmod's equivalent is prereq_any(). Non-rocm module names
    # are emitted unchanged.
-   # AAC7 gate: the rocm-new/<ver> alias is only meaningful on a TheRock /
-   # PrgEnv-amd-new site (AAC7), where rocm-new is a real modulefile. On a
-   # stock site (e.g. AAC6) only rocm/<ver> exists, so widening the prereq
+   # Cray gate: the rocm-new/<ver> alias is only meaningful on a TheRock /
+   # PrgEnv-amd-new site, where rocm-new is a real modulefile. On a
+   # stock site only rocm/<ver> exists, so widening the prereq
    # to rocm-new would reference a phantom module name -- gate it on whether
    # a rocm-new modulefile is actually discoverable on MODULEPATH. When it is
    # not, emit the original plain prereq("rocm/<ver>").

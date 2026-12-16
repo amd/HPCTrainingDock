@@ -113,7 +113,7 @@ else
 fi
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/elpa
 BUILD_ELPA=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 # ELPA_VERSION is a label only -- the actual checkout is pinned to a
 # specific commit on a development branch (master_pre_stage) because
 # upstream has not cut a numbered release that includes the AMD GPU
@@ -525,7 +525,7 @@ else
    # Per site policy we only SELF-BUILD a newer autoconf when BOTH:
    #   (a) the system autoconf is older than required, AND
    #   (b) there is no real passwordless sudo to install one system-wide
-   #       (AAC7 case; the /shareddata tree is user-writable).
+   #       (Cray case; the /shareddata tree is user-writable).
    # When we build it, we expose it as a module that is loaded ONLY for this
    # ELPA build (build-time tool, not wired into the elpa runtime modulefile).
    ensure_autoconf_min() {
@@ -538,7 +538,7 @@ else
          return 0
       fi
       echo "elpa: system autoconf ${_cur:-<none>} < ${_required} (ELPA autogen.sh requires >= ${_required})"
-      # Detect REAL passwordless sudo via the real binary (bypass the AAC7
+      # Detect REAL passwordless sudo via the real binary (bypass the Cray
       # run-as-user nosudo shim on PATH, which would falsely answer 'yes').
       local _have_sudo=0 _s
       for _s in /usr/bin/sudo /bin/sudo /usr/local/bin/sudo; do
@@ -761,7 +761,7 @@ unset _leaf_dir
 # ROCm prereq: accept rocm-new/<ver> OR rocm/<ver>. Under PrgEnv-amd-new the
 # loaded ROCm module is rocm-new/<ver>, not rocm/<ver>, so a plain
 # `prereq rocm/<ver>` fails there. Widen only when a rocm-new modulefile is
-# discoverable on MODULEPATH (AAC7 / TheRock site); stock sites (AAC6) keep the
+# discoverable on MODULEPATH (TheRock / Cray PrgEnv site); stock sites keep the
 # plain rocm/<ver> prereq. Mirrors hipifly/hdf5/petsc.
 rocm_new_available() {
    local _d _OIFS="${IFS}"; IFS=":"

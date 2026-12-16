@@ -44,7 +44,7 @@ preflight_modules() {
 }
 
 # Variables controlling setup process
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 BUILD_CUPY=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-AI/cupy
 # Skip rocminfo autodetect if --amdgpu-gfxmodel was supplied. Under
@@ -784,8 +784,7 @@ real_gates = [d for d in open_at
 #   UNCONDITIONAL_STRIP -- cupy 13.x / AMD ROCm fork: strip always on
 #                          under __HIP_DEVICE_COMPILE__; safe always.
 #   V14_GATE            -- cupy 14.0.1 (the bug): strip only active for
-#                          HIP_VERSION < 60200000, INERT on all ROCm
-#                          6.2+ that this cluster ships.
+#                          HIP_VERSION < 60200000, INERT on ROCm 6.2+.
 #   THREE_TIER_GATE     -- post-PR-9748 / cupy 14.0.2+/15+: three-tier
 #                          gate on HIP_VERSION + opt-in/opt-out macros;
 #                          source has been migrated to 64-bit literals.
@@ -1017,9 +1016,9 @@ __CUPY_9742_CHECK_PYEOF__
    # in under the alias name. Tcl `prereq` with several names is satisfied if
    # ANY is loaded; Lmod's equivalent is prereq_any(). Non-rocm module names
    # are emitted unchanged.
-   # AAC7 gate: the rocm-new/<ver> alias is only meaningful on a TheRock /
-   # PrgEnv-amd-new site (AAC7), where rocm-new is a real modulefile. On a
-   # stock site (e.g. AAC6) only rocm/<ver> exists, so widening the prereq
+   # Cray gate: the rocm-new/<ver> alias is only meaningful on a TheRock /
+   # PrgEnv-amd-new site, where rocm-new is a real modulefile. On a
+   # stock site only rocm/<ver> exists, so widening the prereq
    # to rocm-new would reference a phantom module name -- gate it on whether
    # a rocm-new modulefile is actually discoverable on MODULEPATH. When it is
    # not, emit the original plain prereq("rocm/<ver>").

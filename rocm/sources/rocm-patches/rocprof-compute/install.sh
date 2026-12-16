@@ -129,7 +129,7 @@ fi
 # After this step BOTH paths resolve to the same patched binary.
 #
 # Gated to 7.1.x for now: this is the only release line where the
-# in-distribution rocprof-compute.bin is known broken on this cluster.
+# in-distribution rocprof-compute.bin is known broken.
 # rocm-7.2.x already ships the upstream amdsmi-API fix and rocm-7.0.x's
 # in-distribution is a python script (no nuitka bug).
 if [[ "$ROCM_VERSION" =~ ^7\.1\. ]]; then

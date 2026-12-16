@@ -80,7 +80,7 @@ DISTRO_VERSION=`cat /etc/os-release | grep '^VERSION_ID' | sed -e 's/VERSION_ID=
 SUDO_PACKAGE_INSTALL="sudo"
 SUDO_MODULE_INSTALL="sudo"
 DEB_FRONTEND="DEBIAN_FRONTEND=noninteractive"
-ROCM_VERSION="6.2.0"
+ROCM_VERSION="7.2.4"
 INSTALL_PATH="/opt/rocmplus-${ROCM_VERSION}/rocprofiler-sdk"
 INSTALL_PATH_INPUT=""
 MODULE_PATH="/etc/lmod/modules/ROCm/rocprofiler-sdk"

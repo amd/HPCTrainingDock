@@ -62,7 +62,7 @@ preflight_modules() {
 # ROCm 7.0 default; override with --backend-config.
 
 # Variables controlling setup process
-ROCM_VERSION=6.4.0
+ROCM_VERSION=7.2.4
 # ROCM_PATH: deliberately NOT reset here. Inherit from the parent shell
 # (which has done `module load rocm/...`) or set it via --rocm-path; the
 # script needs a real value for the downstream cmake flags.
@@ -483,13 +483,13 @@ _rocshmem_on_exit() {
 }
 trap _rocshmem_on_exit EXIT
 
-# ── AAC7 / Cray PE gate ──────────────────────────────────────────────
-# Every MPI tweak in this section is AAC7-ONLY: it exists so the RO
+# ── Cray PE gate ──────────────────────────────────────────────────────
+# Every MPI tweak in this section is Cray-ONLY: it exists so the RO
 # backend builds against the Cray PrgEnv MPI (cray-mpich / mpich-wrappers)
 # rather than the openmpi this repo builds elsewhere. A non-Cray site
-# (e.g. AAC6) has no cray-mpich module, so these must stay gated off --
+# has no cray-mpich module, so these must stay gated off --
 # otherwise they would mis-route the build away from the working openmpi
-# path. on_cray() is the SINGLE AAC7 gate. It is a function (not a cached
+# path. on_cray() is the SINGLE Cray gate. It is a function (not a cached
 # variable) on purpose: CRAY_MPICH_VERSION / MPICH_DIR may only appear
 # after a cray-mpich / PrgEnv module is loaded mid-script, so the gate
 # must re-read the environment at each call site.
@@ -558,7 +558,7 @@ preflight_modules "${REQUIRED_MODULES[@]}" || exit $?
 # (no mpicxx on PATH). Set MPI_HOME so cmake can locate the MPI even when
 # the wrappers aren't on PATH (harmless when they are). Prefer
 # mpich-wrappers' root (has bin/mpicxx + include + lib).
-# AAC7-only (gated on on_cray): MPI_HOME is derived from the Cray PrgEnv
+# Cray-only (gated on on_cray): MPI_HOME is derived from the Cray PrgEnv
 # MPI roots. On a non-Cray site neither var is set and openmpi already
 # exports what find_package(MPI) needs, so this stays a no-op there.
 if [ "${BACKEND_USES_RO}" == "1" ] && on_cray && [ -z "${MPI_HOME:-}" ]; then
@@ -917,7 +917,7 @@ if [[ "${DRY_RUN}" == "0" ]]; then
    # ROCm prereq: accept rocm-new/<ver> OR rocm/<ver>. Under PrgEnv-amd-new
    # the loaded ROCm module is rocm-new/<ver>, not rocm/<ver>, so a plain
    # `prereq rocm/<ver>` fails there. Widen only when a rocm-new modulefile
-   # is discoverable on MODULEPATH (AAC7 / TheRock site); stock sites (AAC6)
+   # is discoverable on MODULEPATH (TheRock / Cray PrgEnv site); stock sites
    # keep the plain rocm/<ver> prereq. Mirrors hipifly/hdf5/petsc.
    rocm_new_available() {
       local _d _OIFS="${IFS}"; IFS=":"

@@ -19,8 +19,8 @@ ENV PATH ${HOME}/.local/bin:${PATH}
 
 USER root
 
-#RUN echo 'Acquire::http::Proxy "http://172.23.0.12:3128";'  > /etc/apt/apt.conf.d/99proxy && \
-#    echo 'Acquire::https::Proxy "http://172.23.0.12:3128";' >> /etc/apt/apt.conf.d/99proxy
+#RUN echo 'Acquire::http::Proxy "http://proxy.example.net:3128";'  > /etc/apt/apt.conf.d/99proxy && \
+#    echo 'Acquire::https::Proxy "http://proxy.example.net:3128";' >> /etc/apt/apt.conf.d/99proxy
 
 COPY . /tmp/rocm/
 RUN /tmp/rocm/scripts/baseospackages_setup.sh && \

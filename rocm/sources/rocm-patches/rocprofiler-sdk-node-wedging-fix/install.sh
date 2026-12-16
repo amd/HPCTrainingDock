@@ -207,7 +207,7 @@ if [ -z "${FIXED_ROCM}" ]; then
 	             ${FIX_MIN_DATE} (the first nightly carrying PR #10219), e.g. an
 	             unpacked https://nightly.repo.amd.com/rocm/core/tarball/
 	             therock-dist-linux-gfx94X-dcgpu-10.1.0a${FIX_MIN_DATE}.tar.gz
-	             or any newer nightly already staged on this cluster.
+	             or any newer nightly already staged locally.
 	MSG
    exit 43
 fi

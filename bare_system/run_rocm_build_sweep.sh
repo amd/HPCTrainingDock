@@ -97,8 +97,8 @@ fi
 #   runfile force the ROCm Runfile Installer download+extract (no docker);
 #           covers legacy numerics (e.g. 7.2.4) that have no TheRock tarball.
 : ${BUILD_METHOD:="auto"}
-# DISTRO / DISTRO_VERSION default to the OS this submitter runs on (AAC7 login
-# == the numeric build/stage target), detected from /etc/os-release the same way
+# DISTRO / DISTRO_VERSION default to the OS this submitter runs on (e.g. a Cray login
+# node == the numeric build/stage target), detected from /etc/os-release the same way
 # the *_setup.sh helpers do: NAME lowercased (e.g. "ubuntu", "red hat enterprise
 # linux") + VERSION_ID. run_rocm_build.sh accepts these tokens verbatim (it
 # remaps RHEL-family NAMEs to their base image). An explicit --distro /
@@ -153,7 +153,7 @@ SITE=""
 
 ROCM_VERSIONS_RAW=""
 
-# ── --program-environments (AAC7 high-level interface) ────────────────
+# ── --program-environments (Cray PE high-level interface) ────────────────
 # When set, the sweep is driven by Cray PrgEnv tokens of the form
 #   <flavor>/<pe>-<rocm-suffix>   e.g. PrgEnv-amd-new/8.7.0-7.2.3
 # instead of bare --rocm-versions. Each token's rocm-suffix is resolved to a
@@ -164,7 +164,7 @@ ROCM_VERSIONS_RAW=""
 # --rocm-versions path is byte-identical when it is unset.
 PROGRAM_ENVIRONMENTS_RAW=""
 # PACKAGE_CACHE: where pre-built ROCm package tarballs live for the no-docker
-# (AAC7 Cray login) fallback. When docker/podman is absent on the compute/login
+# (Cray login) fallback. When docker/podman is absent on the compute/login
 # node, the sbatch extracts from here instead of building. Default mirrors the
 # shareddata site layout.
 : ${PACKAGE_CACHE:="/shareddata/rocm-package-cache"}
@@ -174,9 +174,9 @@ PROGRAM_ENVIRONMENTS_RAW=""
 : ${PE_VERSION:=""}
 # Outbound HTTP(S) proxy override for compute-node fetches. Some leaf installers
 # still download from the internet (e.g. mpich-wrappers fetches the MPICH source
-# tarball with wget). AAC7 compute nodes have NO direct internet; they reach the
+# tarball with wget). On many sites the compute nodes have NO direct internet and reach the
 # outside through a SITE proxy that the compute node's own /etc/profile sets
-# (e.g. http://172.23.0.12:3128). The sbatch derives that node-side proxy from a
+# (e.g. http://proxy.example.net:3128). The sbatch derives that node-side proxy from a
 # login shell by default, so normally nothing needs to be set here.
 #
 # We deliberately do NOT auto-forward the submitter/login env proxy: on the Cray
@@ -202,13 +202,13 @@ Usage: $0 [opts]
                                        via run_rocm_build.sh. For >= 7.12 the in-container
                                        rocm_setup.sh IS_ROCM_PREVIEW path apt-installs GA ROCm
                                        from the repo.amd.com apt repos (packages-multi-arch for
-                                       >= 7.14, packages for 7.12/7.13) instead of the gated
-                                       stable tarball. < 7.12 uses the legacy amdgpu-install.
+                                       >= 7.14, packages for 7.12/7.13) instead of the
+                                       pre-built stable tarball. < 7.12 uses the legacy amdgpu-install.
                                        Install: rocm-<v>, Module: base/rocm/<v>.lua
                                    * AFAR drops             e.g. afar-22.1.0, afar-22.2.0
                                        Skip docker entirely and just wget + tar -xjpf the drop
                                        from https://repo.radeon.com/rocm/misc/flang/ via
-                                       run_rocm_afar_install.sh; the AMD-internal build number
+                                       run_rocm_afar_install.sh; the build number
                                        that distinguishes reposts (e.g. 8873 for afar-22.2.0)
                                        is auto-discovered from the directory listing.
                                        Install: rocm-afar-<N>, Module:
@@ -235,8 +235,8 @@ Usage: $0 [opts]
                                        run_rocm_therock_install.sh. Primarily for nightlies /
                                        prereleases now (pair with --therock-url-base); GA ROCm
                                        (>= 7.12) is installed via bare numeric tokens on the
-                                       docker/apt path above, since the stable tarball host is
-                                       access-controlled. Both X.Y (matching the
+                                       docker/apt path above, rather than from the stable
+                                       tarball host. Both X.Y (matching the
                                        github release tag therock-X.Y) and X.Y.Z forms are
                                        accepted; the install dir uses the .info/version-derived
                                        numeric (rocm-therock-X.Y.Z), the modulefile uses the
@@ -244,7 +244,7 @@ Usage: $0 [opts]
                                        base/rocm/therock-X.Y.Z.lua) -- this channel keeps
                                        its pre-unified naming because it sources from a
                                        different upstream.
-   --program-environments "p1 p2 ..."  AAC7 (Cray) high-level interface. Space- or
+   --program-environments "p1 p2 ..."  Cray PE high-level interface. Space- or
                                  comma-separated Cray PrgEnv tokens of the form
                                  <flavor>/<pe>-<rocm-suffix>, e.g.
                                    PrgEnv-amd-new/8.7.0-7.2.3
@@ -324,7 +324,7 @@ Usage: $0 [opts]
                                      opt          -> /opt + /opt/modules
                                      nfsapps      -> /nfsapps/opt + /nfsapps/modules           (Ubuntu 24.04 NFS test tree)
                                      shared-apps  -> /shared/apps/ubuntu/opt + /shared/apps/modules/ubuntu/lmodfiles  (LIVE cluster tree, Ubuntu 22.04)
-                                     shareddata   -> /shareddata/opt + /shareddata/modules     (AAC7 Cray shared tree)
+                                     shareddata   -> /shareddata/opt + /shareddata/modules     (Cray shared tree)
                                    Absolute path form: any value starting with '/' is treated as a parent prefix, expanded to PREFIX/opt + PREFIX/modules.
                                      e.g. --site /nfsapps/ubuntu-22.04 -> /nfsapps/ubuntu-22.04/opt + /nfsapps/ubuntu-22.04/modules
                                  Explicit --top-install-path / --top-module-path flags override the corresponding preset value.
@@ -437,7 +437,7 @@ fi
 [ -z "${TOP_INSTALL_PATH_SOURCE}" ] && TOP_INSTALL_PATH_SOURCE="legacy default (/nfsapps/opt)"
 [ -z "${TOP_MODULE_PATH_SOURCE}"  ] && TOP_MODULE_PATH_SOURCE="legacy default (/nfsapps/modules)"
 
-# ── --program-environments resolution (AAC7 high-level interface) ─────
+# ── --program-environments resolution (Cray PE high-level interface) ─────
 # Parse each PrgEnv token <flavor>/<pe>-<rocm-suffix>, resolve the suffix to a
 # canonical sweep token via bare_system/rocm_kind_map.conf, and derive the
 # de-duplicated list of canonical tokens that drives both the install loop (in
@@ -548,7 +548,7 @@ N=${#VERSIONS_ARR[@]}
 #       docker + make + extract + patches, ~95 min wall. For >= 7.12 this
 #       drives the docker/apt preview path (rocm_setup.sh IS_ROCM_PREVIEW),
 #       which installs GA ROCm from the repo.amd.com apt repos instead of the
-#       gated stable tarball (repo.amd.com/rocm/tarball is access-controlled).
+#       pre-built stable tarball.
 # Split here so the time budget reflects reality and the submitter
 # banner surfaces the per-bucket counts.
 # Version-threshold predicate: a bare numeric ROCm token in the [7.10.0, 7.12.0)
@@ -648,11 +648,10 @@ SBATCH_FILE="${REPO_ROOT}/bare_system/run_rocm_build_sweep.sbatch"
 [[ -f "${SBATCH_FILE}" ]] || { echo "ERROR: ${SBATCH_FILE} not found" >&2; exit 1; }
 
 # ---------------- Partition validation / fallback --------------------
-# The built-in default ($PARTITION) is an AAC6 partition (sh5_cpx_admin_long)
-# that does not exist on AAC7. If sinfo is available and the requested
-# partition is not one of this cluster's partitions, fall back to the
-# cluster's DEFAULT partition (the one sinfo marks with a trailing '*')
-# so e.g. `--site shareddata` runs on AAC7 don't have to spell out
+# The built-in default ($PARTITION) may not exist on the cluster you run on.
+# If sinfo is available and the requested partition is not one of the
+# cluster's partitions, fall back to the cluster's DEFAULT partition (the
+# one sinfo marks with a trailing '*') so runs don't have to spell out
 # --partition. An explicit, valid --partition is always honoured; if it is
 # invalid we still fall back (and say so) rather than failing at sbatch.
 if command -v sinfo >/dev/null 2>&1; then

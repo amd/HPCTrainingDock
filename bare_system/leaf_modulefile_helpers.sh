@@ -514,8 +514,8 @@ TCL
    # ── Requested PrgEnv flavor(s) ───────────────────────────────────────
    # PRGENV_FLAVORS is a space-separated list of which PrgEnv-*-new flavors to
    # emit. Default "amd-new cray-new" preserves the historical behavior (both
-   # flavors emitted from one call) for the extract-sweep / AAC6 callers. The
-   # AAC7 --program-environments path sets it per token so a lone PrgEnv-cray-new
+   # flavors emitted from one call) for the extract-sweep / build-host callers. The
+   # Cray --program-environments path sets it per token so a lone PrgEnv-cray-new
    # request does not also create PrgEnv-amd-new. Tokens are matched leniently
    # (accepting both "amd-new" and the full "PrgEnv-amd-new" form).
    local _flavors="${PRGENV_FLAVORS:-amd-new cray-new}"
@@ -560,8 +560,8 @@ TCL
 # rocm-new/${_rocm}  -- Built by: ${_prov}
 #
 # Mirrors the stock Cray rocm/<sys> module but points at the local TheRock
-# ${_rocm} install. Classic Tcl (Cray PE login nodes ship Environment Modules,
-# no Lmod). Paths the TheRock dist does not ship (rocprofiler) are guarded so
+# ${_rocm} install. Classic Tcl (the Cray PE login nodes here run classic
+# Environment Modules, not Lmod). Paths the TheRock dist does not ship (rocprofiler) are guarded so
 # we never advertise a non-existent directory.
 
 # Self-conflict only. We intentionally do NOT \`conflict rocm\`: the sibling

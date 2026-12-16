@@ -44,7 +44,7 @@ preflight_modules() {
 }
 
 # Variables controlling setup process
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 AMDGPU_GFXMODEL_INPUT=""
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-MPI/mpi4py
 BUILD_MPI4PY=0
@@ -189,11 +189,11 @@ else
    MPI4PY_PATH=/opt/rocmplus-${ROCM_VERSION}/mpi4py-v${MPI4PY_VERSION}
 fi
 
-# ── AAC7 (HPE/Cray) gate for sudo-avoidance ──────────────────────────
-# On an HPE/Cray PE system (AAC7) the install / module trees are typically
+# ── Cray/HPE gate for sudo-avoidance ─────────────────────────────────
+# On an HPE/Cray PE system the install / module trees are typically
 # operator-writable (e.g. /shareddata/opt, /shareddata/modules) and the
-# build user often has no sudo there, so sudo must be AVOIDED. On AAC6
-# (non-Cray) the /shared/apps + /nfsapps trees are root-owned and sudo IS
+# build user often has no sudo there, so sudo must be AVOIDED. On a
+# non-Cray site the /shared/apps + /nfsapps trees are typically root-owned and sudo IS
 # required -- and the bash `[ -w ]` test is UNRELIABLE on this NFS client:
 # it reported a root-owned dir as writable on a compute node, SUDO was
 # dropped, and the --replace `rm -rf` then failed with EACCES from the
@@ -225,7 +225,7 @@ _tree_really_writable() {
 # ── Early sudo decision ──────────────────────────────────────────────
 # Determine whether privilege escalation is needed BEFORE the --replace
 # block and the EXIT trap run, both of which rm install/module paths via
-# ${SUDO}. See the AAC7 gate above for why the no-sudo path is Cray-gated
+# ${SUDO}. See the Cray gate above for why the no-sudo path is Cray-gated
 # and uses a real probe. The build branch re-affirms this decision later.
 if [ "${EUID:-$(id -u)}" -eq 0 ]; then
    SUDO=""
@@ -404,10 +404,10 @@ else
       REQUIRED_MODULES=( "${ROCM_MODULE_NAME}" "${MPI_MODULE}" )
       preflight_modules "${REQUIRED_MODULES[@]}" || exit $?
 
-      # Re-affirm the sudo decision (see the AAC7 gate near the top): no
+      # Re-affirm the sudo decision (see the Cray gate near the top): no
       # sudo only when root, or on a Cray with a genuinely operator-writable
       # tree (real create/remove probe). On non-Cray non-root keep sudo --
-      # origin/main behavior -- since the AAC6 NFS trees are root-owned and
+      # origin/main behavior -- since the NFS trees are root-owned and
       # `[ -w ]` lies on this client.
       if [ "${EUID:-$(id -u)}" -eq 0 ]; then
          SUDO=""
@@ -485,8 +485,8 @@ else
    # see netcdf_setup.sh for the lying-probe failure mode this replaces).
    # Prefer no sudo when the module tree is operator-writable on a Cray
    # (user-owned module path, e.g. /shareddata/modules), decided with a real
-   # create/remove probe (see the AAC7 gate near the top). On non-Cray
-   # non-root fall back to sudo -- origin/main behavior -- since the AAC6
+   # create/remove probe (see the Cray gate near the top). On non-Cray
+   # non-root fall back to sudo -- origin/main behavior -- since the
    # module trees are root-owned and `[ -w ]` lies on this NFS client.
    if [ "${EUID:-$(id -u)}" -eq 0 ]; then
       PKG_SUDO_MOD=""

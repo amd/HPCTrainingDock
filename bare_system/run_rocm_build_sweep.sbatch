@@ -65,7 +65,7 @@ SITE="${SITE:-}"
 # shape already IS the method). The --program-environments flow has its own
 # builder/cache dispatch and ignores BUILD_METHOD.
 BUILD_METHOD="${BUILD_METHOD:-auto}"
-# AAC7 high-level interface (see run_rocm_build_sweep.sh --program-environments).
+# Cray PE high-level interface (see run_rocm_build_sweep.sh --program-environments).
 # When PROGRAM_ENVIRONMENTS is non-empty the sweep runs the Cray PrgEnv flow
 # (build-or-cache + per-flavor module emission) instead of the legacy
 # ROCM_VERSIONS loop below.
@@ -75,9 +75,9 @@ PE_VERSION="${PE_VERSION:-}"
 
 # ── Outbound proxy for compute-node fetches ───────────────────────────
 # Some leaf installers still download from the internet on the compute node
-# (e.g. mpich-wrappers fetches the MPICH source tarball with wget). AAC7 compute
-# nodes have NO direct internet; they egress through a SITE proxy that the node's
-# own /etc/profile sets (e.g. http://172.23.0.12:3128). A non-login sbatch like
+# (e.g. mpich-wrappers fetches the MPICH source tarball with wget). On many sites
+# the compute nodes have NO direct internet and egress through a SITE proxy that the node's
+# own /etc/profile sets (e.g. http://proxy.example.net:3128). A non-login sbatch like
 # this one does NOT source /etc/profile, so we must derive that proxy explicitly.
 #
 # Priority:
@@ -129,9 +129,9 @@ else
    echo "[rocm_sweep]       Override with: run_rocm_build_sweep.sh --https-proxy URL"
 fi
 
-# ── AAC7 (HPE/Cray) no-passwordless-sudo support ──────────────────────
-# AAC6 compute nodes have passwordless sudo and a root-owned /nfsapps tree;
-# AAC7 (HPE/Cray) has NO passwordless sudo but the /shareddata build tree is
+# ── Cray/HPE no-passwordless-sudo support ─────────────────────────────
+# Some compute nodes have passwordless sudo and a root-owned /nfsapps tree;
+# other sites (e.g. an HPE/Cray PE site) have NO passwordless sudo but a /shareddata build tree that is
 # user-writable. A session "no-sudo" shim (~/.nosudo-shim/sudo) strips sudo's
 # own options and runs the wrapped command AS THE USER (no-oping chown/chgrp).
 # If passwordless sudo is unavailable and the shim exists, prepend it to PATH
@@ -195,12 +195,12 @@ fi
 # /nfsapps/ubuntu-22.04/opt work without pre-staging the parent dirs.
 # Owner root:root, mode 0755 to match prior layout.
 for d in "${TOP_INSTALL_PATH}" "${TOP_MODULE_PATH}"; do
-   # Already present (AAC7 /shareddata case, or a prior run) -> nothing to do.
+   # Already present (/shareddata case, or a prior run) -> nothing to do.
    [[ -d "${d}" ]] && continue
    echo "Creating missing ${d} (with parents)"
    # Prefer a plain user mkdir (works when the parent tree is user-writable,
    # e.g. /shareddata). Only fall back to sudo when that fails (e.g. the
-   # root-owned /nfsapps tree on AAC6, where sudo is passwordless or the
+   # root-owned /nfsapps tree, where sudo is passwordless or the
    # nosudo shim is on PATH). `install -d` creates all parent components.
    if ! mkdir -p "${d}" 2>/dev/null; then
       sudo install -d -o root -g root -m 0755 "${d}"
@@ -261,7 +261,7 @@ SUMMARY="sweep_summary_$(date +%Y%m%d_%H%M%S)_job${SLURM_JOB_ID}.out"
 } | tee "${SUMMARY}"
 
 # =====================================================================
-#  AAC7 high-level --program-environments flow
+#  Cray PE high-level --program-environments flow
 # =====================================================================
 # When PROGRAM_ENVIRONMENTS is set, drive the sweep from Cray PrgEnv tokens
 # (<flavor>/<pe>-<rocm-suffix>) instead of the legacy ROCM_VERSIONS loop. For
@@ -359,8 +359,8 @@ if [[ -n "${PROGRAM_ENVIRONMENTS}" ]]; then
    # ── Usable container-builder detection ────────────────────────────
    # A builder is only useful if it can ACTUALLY build, not merely be on PATH.
    # Two cases:
-   #   * Real docker daemon (AAC6): `docker info` must succeed.
-   #   * Rootless podman (AAC7): the binary alone is not enough --
+   #   * Real docker daemon: `docker info` must succeed.
+   #   * Rootless podman (e.g. a Cray login node): the binary alone is not enough --
    #       - the user needs subuid/subgid ranges (else image unpacking fails
    #         with "insufficient UIDs/GIDs ... lchown ...: invalid argument"), and
    #       - the overlay store must live on an xattr-capable, node-local FS
@@ -459,7 +459,7 @@ EOF
    {
       echo ""
       echo "=================================================================="
-      echo " AAC7 program-environments flow"
+      echo " Cray PE program-environments flow"
       [[ "${BUILD_METHOD}" != "auto" ]] && echo " NOTE: --build-method ${BUILD_METHOD} is ignored in this flow (it has its own builder/cache dispatch)"
       echo " Canonical tokens: ${PE_CANON[*]}"
       echo " Package cache:    ${PACKAGE_CACHE}  (TheRock/AFAR: optional; downloaded from repo.amd.com if absent)"
@@ -589,7 +589,7 @@ EOF
          if [[ "${kind}" == "afar" ]]; then
             # Legacy AFAR (22.x flang drop): run_rocm_afar_install.sh emits
             # Lmod-only modulefiles with no Cray PrgEnv ecosystem / --pe-version
-            # support, so the AAC7 PrgEnv flow cannot wire it up yet. AFAR rocm
+            # support, so the Cray PrgEnv flow cannot wire it up yet. AFAR rocm
             # versions WILL be needed; for now just print a WIP message and move
             # on (no install, not a failure). The proper implementation will
             # either teach run_rocm_afar_install.sh the Cray ecosystem or map
@@ -670,7 +670,7 @@ EOF
                _expect_base="$(basename "${_expect}")"
                {
                   echo "------------------------------------------------------------------"
-                  echo " ERROR: the numeric ROCm package for '${tok}' is not in the AAC7"
+                  echo " ERROR: the numeric ROCm package for '${tok}' is not in the Cray"
                   echo "        rocm-package-cache and could not be built on this node:"
                   echo "            ${PACKAGE_CACHE}"
                   if detect_builder; then
@@ -685,7 +685,7 @@ EOF
                   echo "        Expected cache file, e.g.:"
                   echo "            ${_expect}"
                   echo ""
-                  echo "      Step 1 — on a system that HAS docker/podman (e.g. AAC6),"
+                  echo "      Step 1 — on a system that HAS docker/podman (e.g. a build host),"
                   echo "      build the package into a LOCAL ./rocm-package-cache directory:"
                   echo ""
                   echo "            bare_system/run_rocm_stage_sweep.sh \\"
@@ -695,11 +695,11 @@ EOF
                   echo "               --distro-version ${DISTRO_VERSION} \\"
                   echo "               --amdgpu-gfxmodel \"${AMDGPU_GFXMODEL}\""
                   echo ""
-                  echo "      Step 2 — transfer the staged tarball from AAC6 into the AAC7"
-                  echo "      cache (run on AAC7, pulling from the AAC6 login node):"
+                  echo "      Step 2 — transfer the staged tarball from the build host into the Cray"
+                  echo "      cache (run on the Cray host, pulling from the build login node):"
                   echo ""
                   echo "            mkdir -p ${PACKAGE_CACHE}"
-                  echo "            rsync -av <aac6-login>:<path-to-repo>/rocm-package-cache/${_expect_base} \\"
+                  echo "            rsync -av <build-login>:<path-to-repo>/rocm-package-cache/${_expect_base} \\"
                   echo "               ${PACKAGE_CACHE}/"
                   echo ""
                   echo "      Step 3 — re-run this --program-environments sweep."

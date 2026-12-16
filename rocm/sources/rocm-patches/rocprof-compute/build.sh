@@ -121,14 +121,14 @@ if [ -n "$RC_FLAVOUR" ]; then
     # `git rev-parse --verify` to resolve the short SHA against the
     # local object DB.
     #
-    # Empirical finding (2026-05): some RC .debs were built from
-    # internal AMD branches whose commits are NEVER pushed to
-    # github.com/ROCm/rocprofiler-compute.  This affects every
-    # afar-22.x and therock-23.x tree on this cluster: the VERSION.sha
-    # they ship is reachable from no public ref, and the GitHub
-    # commits API returns 422 (Unprocessable) for those SHAs.
-    # Strictly per the cluster policy "if we cannot identify the
-    # upstream commit reliably, do not build", we treat unresolvable
+    # Empirical finding: some RC .debs were built from internal AMD
+    # branches whose commits are NEVER pushed to
+    # github.com/ROCm/rocprofiler-compute.  This affects afar-22.x and
+    # therock-23.x trees: the VERSION.sha they ship is reachable from no
+    # public ref, and the GitHub commits API returns 422 (Unprocessable)
+    # for those SHAs.
+    # Strictly per the policy "if we cannot identify the upstream commit
+    # reliably, do not build", we treat unresolvable
     # SHAs as a soft no-op (exit 43) -- same as a missing VERSION.sha.
     echo "[build] cloning rocprofiler-compute (full clone, commit-pinned to ${PIN_SHA}) ..." | tee -a "$LOG"
     git clone https://github.com/ROCm/rocprofiler-compute.git 2>&1 | tail -5 | tee -a "$LOG"
@@ -248,9 +248,9 @@ fi
 # Upstream src/rocprof_compute_soc/soc_base.py calls
 #   static_data = json.loads(
 #       run(["amd-smi","static","--gpu=0","--json"], exit_on_error=True))
-# WITHOUT a try/except.  On this cluster's compute nodes amd-smi
-# returns an empty stdout (rc=2) when invoked this way under ROCm
-# 7.1.x, which crashes the entire profiler at startup with
+# WITHOUT a try/except.  On some systems amd-smi returns an empty
+# stdout (rc=2) when invoked this way under ROCm 7.1.x, which crashes
+# the entire profiler at startup with
 #   json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
 #
 # The first amd-smi call (src/utils/specs.py:255-264) is already

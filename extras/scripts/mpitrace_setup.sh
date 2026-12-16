@@ -42,10 +42,10 @@ preflight_modules() {
 # Simplest use: ./mpitrace_setup.sh --rocm-version <ROCM_VERSION>
 # mpitrace only needs mpicc-with-gcc to build (the Fortran MPI wrappers are C
 # compiled by mpicc); rocm is loaded only because the openmpi module requires
-# it on this cluster. The built libmpitrace.so carries an rpath into the
+# it. The built libmpitrace.so carries an rpath into the
 # rocmplus-<ver>/openmpi tree, so there is one install per rocm+openmpi combo.
 
-ROCM_VERSION=6.4.0
+ROCM_VERSION=7.2.4
 # Skip rocminfo autodetect when --amdgpu-gfxmodel is given: under pipefail an
 # unguarded rocminfo can abort the script if the SDK needs a newer glibc than
 # the host. mpitrace is not GPU-arch specific; AMDGPU_GFXMODEL is accepted for
@@ -209,7 +209,7 @@ _mpitrace_on_exit() {
 trap _mpitrace_on_exit EXIT
 
 # rocm must be loaded before openmpi (the openmpi module declares rocm as a
-# prereq on this cluster); openmpi provides the mpicc-with-gcc mpitrace needs.
+# prereq); openmpi provides the mpicc-with-gcc mpitrace needs.
 preflight_modules "${ROCM_MODULE_NAME}" "${MPI_MODULE}" || exit $?
 
 _missing=()

@@ -55,7 +55,7 @@ else
 fi
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/heffte
 BUILD_HEFFTE=1
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 SUDO="sudo"
 AMDGPU_GFXMODEL_INPUT=""
 # HEFFTE_VERSION holds the BARE numeric version (no leading 'v'); the
@@ -520,7 +520,7 @@ else
       # ── MPI hint for cmake's find_package(MPI) ───────────────────────
       # The stock openmpi module puts mpicxx on PATH, so find_package(MPI)
       # discovers the ROCm-aware OpenMPI wrappers directly (this is the
-      # tested AAC6 path). The PrgEnv MPI modules don't export the
+      # tested path). The PrgEnv MPI modules don't export the
       # variables find_package(MPI) keys on: mpich-wrappers exports
       # MPICH_WRAPPERS_DIR (root has bin/mpicc + include + lib); cray-mpich
       # exports MPICH_DIR. Set MPI_HOME so cmake can locate the MPI even

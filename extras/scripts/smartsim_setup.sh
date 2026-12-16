@@ -8,7 +8,7 @@
 LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
 
 # Variables controlling setup process
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 BUILD_SMARTSIM=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-AI/smartsim
 # Skip rocminfo autodetect if --amdgpu-gfxmodel was supplied. Under

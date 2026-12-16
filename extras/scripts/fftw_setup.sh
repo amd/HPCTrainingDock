@@ -46,7 +46,7 @@ preflight_modules() {
 # Variables controlling setup process
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/fftw
 BUILD_FFTW=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 ROCM_MODULE="rocm"
 C_COMPILER=`which gcc`
 C_COMPILER_INPUT=""
@@ -495,8 +495,8 @@ else
       fi
 
       # ── -fPIC for ALL objects (HPE/Cray PE only) ─────────────────────
-      # On an HPE/Cray PE the mpich-wrappers mpicc (and the craype cc) drive
-      # the ROCm clang, whose ld.lld links executables as -pie by default.
+      # On an HPE/Cray PE under PrgEnv-amd the mpich-wrappers mpicc (and the
+      # craype cc) drive the ROCm clang, whose ld.lld links executables as -pie by default.
       # FFTW's non-libtool helper archive libbench2.a (built with the serial
       # CC) and the mpi-bench objects are otherwise compiled without -fPIC,
       # so the PIE link of mpi/mpi-bench fails with "relocation R_X86_64_32
@@ -649,7 +649,7 @@ else
    # ROCm prereq: accept rocm-new/<ver> OR rocm/<ver>. Under PrgEnv-amd-new
    # the loaded ROCm module is rocm-new/<ver>, not rocm/<ver>, so a plain
    # `prereq rocm/<ver>` fails there. Widen only when a rocm-new modulefile
-   # is discoverable on MODULEPATH (AAC7 / TheRock site); stock sites (AAC6)
+   # is discoverable on MODULEPATH (TheRock / Cray PrgEnv site); stock sites
    # keep the plain rocm/<ver> prereq. Mirrors hipifly/hdf5/petsc.
    rocm_new_available() {
       local _d _OIFS="${IFS}"; IFS=":"

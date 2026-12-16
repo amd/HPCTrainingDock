@@ -51,7 +51,7 @@ NETCDF_C_MODULE_PATH=/etc/lmod/modules/ROCmPlus/netcdf-c
 NETCDF_F_MODULE_PATH=/etc/lmod/modules/ROCmPlus/netcdf-fortran
 PNETCDF_MODULE_PATH=/etc/lmod/modules/ROCmPlus/pnetcdf
 BUILD_NETCDF=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 ROCM_MODULE="rocm"
 C_COMPILER=gcc
 C_COMPILER_INPUT=""
@@ -413,9 +413,9 @@ fi
 # module tree's nearest existing ancestor -- the same mktemp touch-probe the
 # PKG_SUDO_MOD block below uses for modulefile WRITES, but computed early so
 # --replace / fail-cleanup can delete a root-owned modulefile. mktemp (NOT
-# `[ -w ]`) for the NFS/ACL lying-probe reason noted above. On a Cray the
-# module tree is user-writable and compute nodes have no passwordless sudo, so
-# the probe correctly yields SUDO_MOD="" there (no spurious `sudo` prompt).
+# `[ -w ]`) for the NFS/ACL lying-probe reason noted above. Where the
+# module tree is user-writable and compute nodes have no passwordless sudo
+# (as on this Cray), the probe correctly yields SUDO_MOD="" there (no spurious `sudo` prompt).
 if [ "${EUID:-$(id -u)}" -eq 0 ]; then
    SUDO_MOD=""
 else
@@ -856,7 +856,7 @@ else
       # --fc`) then needs libflang.so at run time -- which the
       # amdflang-new / PrgEnv-amd-new runtime path does not expose, so it
       # fails with "libflang.so: cannot open shared object file"
-      # (Netcdf_Fortran_Check_Pres_Temp_4D_RD regression, aac7-rocm-7.2.3).
+      # (Netcdf_Fortran_Check_Pres_Temp_4D_RD regression, rocm-7.2.3).
       #
       # Pin AMD_COMPILER_TYPE=DEFAULT when the craype wrappers are in play
       # so the netcdf-c / netcdf-fortran / PnetCDF builds use flang-new,
@@ -889,7 +889,7 @@ else
       # into libnetcdff.so as DT_NEEDED. Those AMD libs are built with
       # flang-CLASSIC, so each pulls libflang.so -- reintroducing exactly
       # the runtime dep mpich-wrappers exists to avoid
-      # (Netcdf_Fortran_Check_Pres_Temp_4D_RD, aac7-rocm-7.2.3:
+      # (Netcdf_Fortran_Check_Pres_Temp_4D_RD, rocm-7.2.3:
       #  "libflang.so: cannot open shared object file"). netcdf-fortran
       # needs neither BLAS/LAPACK (cray-libsci) nor cray-mpich -- the
       # whole point of the mpich-wrappers MPI is to REPLACE cray-mpich.
@@ -1469,8 +1469,8 @@ else
    # mode-755 NFS module dir (job 8063): the test said writable, then `tee`
    # hit EACCES and the script died rc=1 AFTER a successful build. That was
    # replaced by an unconditional `sudo` for non-root -- which is the
-   # opposite failure on a Cray, where the module tree under /shareddata is
-   # USER-writable but the compute nodes have NO passwordless sudo, so the
+# opposite failure on this Cray, where the module tree under /shareddata is
+# USER-writable but the compute nodes have NO passwordless sudo, so the
    # forced `sudo tee` died with "sudo: a password is required" (again AFTER
    # a successful build). Use a REAL touch-probe (mktemp) of the nearest
    # existing ancestor of the module dir -- the same reliable technique this

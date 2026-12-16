@@ -113,15 +113,15 @@ LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$
 : ${NIGHTLY_GROUP:="nightlies"}
 # LOCAL_TARBALL_INPUT: when set to an existing therock-dist-linux-*.tar.gz
 # path, Phase 1 URL discovery + the Phase 2 curl are skipped and this file is
-# extracted directly. This is the AAC6-build -> transfer -> AAC7-extract path:
+# extracted directly. This is the build-host -> transfer -> Cray-extract path:
 # the build node stages the tarball, the Cray login node extracts it and
 # writes the modulefiles + PrgEnv-amd-new ecosystem. ACTUAL_VERSION is parsed
 # from the filename; .info/version is still authoritative for the install dir.
 : ${LOCAL_TARBALL_INPUT:=""}
 # STAGE_ONLY_DIR: when set, Phase 1 discovery + Phase 2 download run as usual
 # but the tarball is saved into this dir and the script EXITS before extract.
-# This is the AAC6 (build-host) half of the transfer pipeline: stage the
-# distro-agnostic TheRock tarball, then ship it to AAC7 for extract+modules.
+# This is the build-host half of the transfer pipeline: stage the
+# distro-agnostic TheRock tarball, then ship it to the Cray host for extract+modules.
 : ${STAGE_ONLY_DIR:=""}
 # NO_SUDO: "" = auto-detect (no sudo when the install parent is directly
 # user-writable, e.g. a $HOME install on a login node), 1 = force sudo-free,
@@ -207,10 +207,10 @@ Usage: $0 [opts]
   --local-tarball PATH          extract this already-downloaded
                                 therock-dist-linux-<family>-<ver>.tar.gz
                                 instead of discovering + curl-ing it (the
-                                AAC6-build -> transfer -> AAC7-extract path).
+                                build-host -> transfer -> Cray-extract path).
                                 --therock-release is still required.
   --stage-only DIR              discover + download the tarball into DIR and
-                                EXIT before extract (the AAC6 build-host half
+                                EXIT before extract (the build-host half
                                 of the transfer pipeline). Mutually exclusive
                                 with --local-tarball.
   --cray-modules                force Cray-style classic Tcl modulefiles +
@@ -535,7 +535,7 @@ curl_head_ok() {
 }
 
 if [[ -n "${LOCAL_TARBALL_INPUT}" ]]; then
-   # ---- --local-tarball mode: AAC6-build -> transfer -> AAC7-extract ----
+   # ---- --local-tarball mode: build-host -> transfer -> Cray-extract ----
    if [[ ! -f "${LOCAL_TARBALL_INPUT}" ]]; then
       echo "ERROR: --local-tarball '${LOCAL_TARBALL_INPUT}' does not exist" >&2
       exit 1

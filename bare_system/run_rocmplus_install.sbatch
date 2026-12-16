@@ -139,9 +139,9 @@ NFSAPPS_PARENT="/nfsapps"
 
 # ── Outbound proxy for compute-node fetches ───────────────────────────
 # Some leaf installers still download from the internet on the compute node
-# (e.g. fetching source tarballs with wget/git). AAC7 compute nodes have NO
-# direct internet; they egress through a SITE proxy that the node's own
-# /etc/profile sets (e.g. http://172.23.0.12:3128). A non-login sbatch like
+# (e.g. fetching source tarballs with wget/git). On many sites the compute nodes
+# have NO direct internet and egress through a SITE proxy that the node's own
+# /etc/profile sets (e.g. http://proxy.example.net:3128). A non-login sbatch like
 # this one does NOT source /etc/profile, so we must derive that proxy explicitly.
 #
 # Priority:
@@ -215,9 +215,9 @@ echo " HTTPS proxy:      ${HTTPS_PROXY_URL:-<none>}"
 echo " HTTP proxy:       ${HTTP_PROXY_URL:-<none>}"
 echo "=================================================================="
 
-# ── AAC7 (HPE/Cray) no-passwordless-sudo support ──────────────────────
-# AAC6 compute nodes have passwordless sudo and a root-owned /nfsapps tree;
-# AAC7 (HPE/Cray) has NO passwordless sudo but the /shareddata install tree is
+# ── Cray/HPE no-passwordless-sudo support ─────────────────────────────
+# Some compute nodes have passwordless sudo and a root-owned /nfsapps tree;
+# other sites (e.g. an HPE/Cray PE site) have NO passwordless sudo but a /shareddata install tree that is
 # user-writable. A session "no-sudo" shim (~/.nosudo-shim/sudo) strips sudo's
 # own options and runs the wrapped command AS THE USER (no-oping chown/chgrp).
 # If passwordless sudo is unavailable and the shim exists, prepend it to PATH
@@ -264,8 +264,8 @@ fi
 
 # ── 2. Self-heal install/module roots if missing ─────────────────────
 # Prefer a plain user mkdir (works when the parent tree is user-writable,
-# e.g. /shareddata on AAC7). Only fall back to sudo when that fails (e.g. the
-# root-owned /nfsapps tree on AAC6, where sudo is passwordless or the nosudo
+# e.g. /shareddata on a Cray site). Only fall back to sudo when that fails (e.g. the
+# root-owned /nfsapps tree, where sudo is passwordless or the nosudo
 # shim is on PATH).
 for d in "${TOP_INSTALL_PATH}" "${TOP_MODULE_PATH}"; do
    [[ -d "${d}" ]] && continue
@@ -279,8 +279,8 @@ done
 # Slurm runs the batch script under a non-login shell, so /etc/profile.d
 # is not sourced automatically and the `module` function is usually not
 # defined yet.
-# Initialize a module system that works on BOTH Lmod (AAC6 Ubuntu) AND
-# classic Tcl environment-modules. AAC7 (HPE/Cray) uses Cray PE "Tmod"
+# Initialize a module system that works on BOTH Lmod (e.g. Ubuntu) AND
+# classic Tcl environment-modules. A Cray PE site may use Cray PE "Tmod"
 # 3.2.x via /opt/cray/pe/modules -- LMOD_DIR is unset and there is no
 # /etc/profile.d/lmod.sh there, so the prior Lmod-only block hard-failed
 # on Cray. With the sweep's curated --export (no "ALL"), the submitter's

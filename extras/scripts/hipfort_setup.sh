@@ -55,7 +55,7 @@ else
    AMDGPU_GFXMODEL=$(rocminfo 2>/dev/null | grep gfx | sed -e 's/Name://' | head -1 | sed 's/ //g' || true)
 fi
 BUILD_HIPFORT=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 HIPFORT_PATH="/opt/rocmplus-${ROCM_VERSION}/hipfort"
 HIPFORT_PATH_INPUT=""
 FC_COMPILER=gfortran
@@ -192,8 +192,8 @@ if [ "${REPLACE}" = "1" ]; then
 fi
 
 # ── rocm-bundled hipfort detection ───────────────────────────────────
-# Starting with ROCm 6.3, the rocm SDK ships hipfort built-in. Verified
-# on this cluster (2026-05-06) two SDK layouts coexist:
+# Starting with ROCm 6.3, the rocm SDK ships hipfort built-in. Two SDK
+# layouts coexist:
 #
 #   STANDARD layout (rocm-6.3.x..7.2.x, afar-22.x):
 #     ${ROCM_PATH}/include/hipfort/

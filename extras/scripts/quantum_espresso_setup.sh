@@ -55,7 +55,7 @@ else
 fi
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/quantum-espresso
 BUILD_QE=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 
 # The OpenMP-offload port does not live in the main QE repository yet:
 # it is a separate GitLab project whose develop_omp5_76omp branch is

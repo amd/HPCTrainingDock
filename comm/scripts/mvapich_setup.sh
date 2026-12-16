@@ -13,7 +13,7 @@ set -eo pipefail
 
 # Variables controlling setup process
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-MPI/mvapich
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 ROCM_PATH=/opt/rocm-${ROCM_VERSION}
 # --replace 1: rm -rf prior install dir + mvapich modulefile before
 # install. NOTE: mvapich modulefile name is currently fixed (no
@@ -169,7 +169,7 @@ fi
 # ── Unsupported-distro short-circuit (clean NOOP, before the EXIT trap) ─
 # The GPU-aware MVAPICH-Plus install is only wired up for RHEL-family
 # distros (the .rpm + `rpm --prefix` path far below). On Ubuntu (e.g. the
-# 22.04 AAC6 architecture) and openSUSE it is "not working yet", so skip
+# 22.04 architecture) and openSUSE it is "not working yet", so skip
 # with NOOP_RC=43 (reported SKIPPED by main_setup.sh, NOT a failure).
 # Placed HERE -- before the --replace block and EXIT trap -- so a
 # deliberate, expected skip does not trip the fail-cleanup path (which

@@ -54,7 +54,7 @@ else
    AMDGPU_GFXMODEL=$(rocminfo 2>/dev/null | grep gfx | sed -e 's/Name://' | head -1 | sed 's/ //g' || true)
 fi
 BUILD_MAGMA=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 # MAGMA_VERSION holds the BARE numeric version (no leading 'v'); the
 # script prepends 'v' where the upstream needs it (git tag) and uses
 # the bare form everywhere else (install dir 'magma-v${VERSION}',
@@ -294,8 +294,8 @@ fi
 
 # ── afar SDK incompatibility detection ───────────────────────────────
 # AMD's pre-release "AFAR" ROCm drops (rocm-afar-22.x, rocm-afar-7.0.5)
-# are runtime-only / partial SDKs. Verified empirically on this cluster
-# (audit_2026_05_06, job 8490, log_magma_05_06_2026.txt:14192):
+# are runtime-only / partial SDKs, so required build-time components can be
+# missing. Example probe:
 #
 #   afar-22.1.0  $ find <ROCM_PATH> -name 'hipblas-config.cmake'
 #                -> 0 matches  (and 0 for rocblas, rocthrust, miopen, ...)
@@ -305,7 +305,7 @@ fi
 # magma's CMakeLists.txt:473 calls target_link_libraries(magma roc::hipblas);
 # without hipblas-config.cmake the imported target is never registered
 # and CMake fails with "Target ... links to: roc::hipblas but the target
-# was not found." Skipping here turns 8490-style FAILED magma(rc=1) into
+# was not found." Skipping here turns a FAILED magma(rc=1) into
 # the correct SKIPPED(no-op) bucket on afar-22.1.0 (afar-22.2.0 ships
 # the cmake configs; the probe correctly lets that case through).
 #
@@ -858,7 +858,7 @@ else
    mkdir build && cd build
 
    # C compiler: force GNU gcc. On a Cray PE the default `cc` is the
-   # craype wrapper (clang under the hood); magma's CMake runs
+   # craype compiler wrapper (amdclang under PrgEnv-amd, not a bare cc); magma's CMake runs
    # FortranCInterface to detect Fortran name mangling and write
    # include/magma_mangling_cmake.h (which defines MAGMA_GLOBAL). That
    # detection links a C object against a gfortran object; with the Cray
@@ -958,7 +958,7 @@ else
    # ROCm prereq: accept rocm-new/<ver> OR rocm/<ver>. Under PrgEnv-amd-new
    # the loaded ROCm module is rocm-new/<ver>, not rocm/<ver>, so a plain
    # `prereq rocm/<ver>` fails there. Widen only when a rocm-new modulefile
-   # is discoverable on MODULEPATH (AAC7 / TheRock site); stock sites (AAC6)
+   # is discoverable on MODULEPATH (TheRock / Cray PrgEnv site); stock sites
    # keep the plain rocm/<ver> prereq. Mirrors hipifly/hdf5/petsc.
    rocm_new_available() {
       local _d _OIFS="${IFS}"; IFS=":"

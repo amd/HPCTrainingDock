@@ -43,7 +43,7 @@ preflight_modules() {
 # librccl. MPI support (multi-process/node) is on by default; if the MPI
 # module won't load, the build degrades to a single-process (MPI=0) build.
 
-ROCM_VERSION=6.4.0
+ROCM_VERSION=7.2.4
 # ROCM_PATH: inherited from the parent shell's `module load rocm/...` or set
 # via --rocm-path. Skip rocminfo autodetect when --amdgpu-gfxmodel is given:
 # under pipefail an unguarded rocminfo can abort the script if the SDK needs

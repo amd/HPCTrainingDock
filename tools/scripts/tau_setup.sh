@@ -180,7 +180,7 @@ preflight_no_distro_libdwarf() {
 AMDGPU_GFXMODEL_INPUT=""
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/tau
 BUILD_TAU=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 TAU_PATH=/opt/rocmplus-${ROCM_VERSION}/tau
 PDT_PATH=/opt/rocmplus-${ROCM_VERSION}/pdt
 TAU_PATH_INPUT=""
@@ -201,7 +201,7 @@ PDT_PATH_INPUT=""
 # only be pinned via the versioned tarball at
 #   http://tau.uoregon.edu/tau_releases/tau-${TAU_VERSION}.tar.gz
 # tau-2.35.2 is the TAU author's (Sameer Shende / UO) recommended build for
-# the aac6 install and matches his known-good manual configure line.
+# a reference install and matches a known-good manual configure line.
 # Passing --git-commit <hash> overrides this and builds that commit from a
 # git clone instead (dev / bisect builds). GIT_COMMIT defaults EMPTY so the
 # pinned tarball path is taken unless a commit is explicitly requested.
@@ -422,8 +422,8 @@ fi
 
 # ── afar SDK incompatibility detection ───────────────────────────────
 # AMD's pre-release "AFAR" ROCm drops (rocm-afar-22.x, rocm-afar-7.0.5)
-# are runtime-only / partial SDKs. Verified empirically on this cluster
-# (audit_2026_05_06, jobs 8489 + 8490, log_tau_05_06_2026.txt:3274):
+# are runtime-only / partial SDKs, so required build-time components can be
+# missing. Example probe:
 #
 #   afar-22.{1,2}.0  $ find <ROCM_PATH> -path '*/clang/Basic/SourceManager.h'
 #                    -> 0 matches
@@ -433,9 +433,9 @@ fi
 # tau's plugins/llvm vendored CMake build always #includes
 # <clang/Basic/SourceManager.h> (Instrument.cpp:53). The plugin cannot
 # be built without the clang dev tree, and afar SDKs intentionally
-# omit it. Skipping here turns 8489/8490-style FAILED(2) tau(rc=2)
-# into the correct SKIPPED(no-op) bucket and saves ~6 min of CPU per
-# afar sweep on a build that has no chance.
+# omit it. Skipping here turns a FAILED(2) tau(rc=2) into the correct
+# SKIPPED(no-op) bucket and saves ~6 min of CPU per afar sweep on a
+# build that has no chance.
 #
 # Probe shape: gated on `${ROCM_PATH}` matching `*afar*` AND the
 # missing clang header. The header check exists so this block
@@ -1018,7 +1018,7 @@ TAU_EXEC_LAUNCH_EOF
       #   * DEFAULT (GIT_COMMIT empty): download the pinned, versioned
       #     release tarball tau-${TAU_VERSION}.tar.gz. This is the only way
       #     to pin a specific TAU version -- the tau2 repo has no release
-      #     tags -- and reproduces the TAU author's known-good aac6 build.
+      #     tags -- and reproduces a known-good reference build.
       #     Untars to ${TAU_BUILD_DIR}/tau-${TAU_VERSION}.
       #
       #   * OVERRIDE (--git-commit <hash>): clone + checkout that commit for
@@ -1062,7 +1062,7 @@ TAU_EXEC_LAUNCH_EOF
       # in a HIP static destructor, with mpirun then hanging because OMPI's
       # abort handler deadlocks on the malloc lock.
       #
-      # This is what the AAC6 TAU CTests (TAU_Trace_Check, TAU_Profile_Check,
+      # This is what the TAU CTests (TAU_Trace_Check, TAU_Profile_Check,
       # TAU_Check_HIP_Profile, TAU_Check_MPI_Profile) have been failing on for
       # the 2-rank Jacobi runs. It is a TAU bug, not a rocprofiler-sdk/comgr
       # one: the ROCm side only decides whether the clobbered chunk is
@@ -1304,8 +1304,8 @@ TAU_PTHREAD_KEY_PATCH_EOF
       fi
 
       # ── -fPIC for ALL objects (HPE/Cray PE only) ─────────────────────
-      # Mirrors the FFTW fix: on an HPE/Cray PE the cc/CC wrappers drive the
-      # ROCm clang, whose ld.lld links executables -pie by default. TAU's
+      # Mirrors the FFTW fix: on an HPE/Cray PE under PrgEnv-amd the cc/CC wrappers
+      # drive the ROCm clang, whose ld.lld links executables -pie by default. TAU's
       # static libs (libTAU*.a) and the helper/wrapper objects are otherwise
       # compiled without -fPIC, so the final PIE link fails with "relocation
       # R_X86_64_32 ... recompile with -fPIC". -useropt threads -fPIC onto
@@ -1323,7 +1323,7 @@ TAU_PTHREAD_KEY_PATCH_EOF
       # ── Author-recommended configure flags (Sameer Shende / UO, 2026) ─────
       # Appended to every flavor below so the installed TAU matches the build
       # the TAU author recommends for RCCL/ROCm profiling + EBS/PC sampling.
-      # These were previously MISSING from the aac6 install (that build had no
+      # These were previously MISSING from a reference install (that build had no
       # -elfutils / -python), which is what this change fixes:
       #   -python            Python bindings (tau_python / pytau) + Python-side
       #                      call attribution. Needs Python.h (python3-dev),
@@ -1554,7 +1554,7 @@ TAU_PTHREAD_KEY_PATCH_EOF
    # ROCm prereq: accept rocm-new/<ver> OR rocm/<ver>. Under PrgEnv-amd-new
    # the loaded ROCm module is rocm-new/<ver>, not rocm/<ver>, so a plain
    # `prereq rocm/<ver>` fails there. Widen only when a rocm-new modulefile
-   # is discoverable on MODULEPATH (AAC7 / TheRock site); stock sites (AAC6)
+   # is discoverable on MODULEPATH (TheRock / Cray PrgEnv site); stock sites
    # keep the plain rocm/<ver> prereq. Mirrors hipifly/hdf5/petsc.
    rocm_new_available() {
       local _d _OIFS="${IFS}"; IFS=":"

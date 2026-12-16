@@ -113,7 +113,7 @@ else
 fi
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/petsc
 BUILD_PETSC=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 PETSC_VERSION="3.24.1"
 # Versioned install root: /opt/rocmplus-X/petsc-v${PETSC_VERSION}.
 # The petsc / slepc / eigen subdirs live under this (slepc is also
@@ -1162,7 +1162,7 @@ print('aijhipsparse.hip.cpp patched: thrust::identity<int>() -> PetscHipIdentity
          # ROCm 7.14.0's amdflang (LLVM Flang 23.0.0git, llvm-project commit
          # 46fcb339) SEGFAULTS in the flang frontend when compiling some F77
          # (e.g. the bundled fblaslapack lapack/dggbal.f) with -march=native
-         # at -O2 or higher. Verified 2026-07-30 on aac6-fe1: the identical
+         # at -O2 or higher. Verified on a login node: the identical
          # file+flags compile cleanly on rocm 7.13.0 (flang commit 43215c73)
          # and rocm 7.2.4 (flang 22), so this is a regression isolated to the
          # 7.14.0 flang build. Symptom in configure.log:
@@ -1401,9 +1401,9 @@ print('aijhipsparse.hip.cpp patched: thrust::identity<int>() -> PetscHipIdentity
    # in under the alias name. Tcl `prereq` with several names is satisfied if
    # ANY is loaded; Lmod's equivalent is prereq_any(). Non-rocm names (e.g.
    # the amdflang-new module used for the amdflang build) are emitted as-is.
-   # AAC7 gate: the rocm-new/<ver> alias is only meaningful on a TheRock /
-   # PrgEnv-amd-new site (AAC7), where rocm-new is a real modulefile. On a
-   # stock site (e.g. AAC6) only rocm/<ver> exists, so widening the prereq
+   # Cray gate: the rocm-new/<ver> alias is only meaningful on a TheRock /
+   # PrgEnv-amd-new site, where rocm-new is a real modulefile. On a
+   # stock site only rocm/<ver> exists, so widening the prereq
    # to rocm-new would reference a phantom module name -- gate it on whether
    # a rocm-new modulefile is actually discoverable on MODULEPATH. When it is
    # not, emit the original plain prereq("rocm/<ver>"). Mirrors hdf5/hipifly.

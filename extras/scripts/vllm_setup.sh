@@ -1009,8 +1009,9 @@ PY
    # does NOT clear a config `extra-index-url`, so neutralize the config file
    # itself (PIP_CONFIG_FILE=/dev/null) and pin the canonical index; this makes
    # the toolchain/wheel/resolve/install steps deterministic regardless of the
-   # ambient pip config. This cluster reaches pypi.org directly (no internal
-   # mirror/proxy in the pip config), so ignoring config files is safe here.
+   # ambient pip config. This assumes direct access to pypi.org (no internal
+   # mirror/proxy required); if your site needs a mirror, set PIP_INDEX_URL
+   # to it instead.
    export PIP_CONFIG_FILE=/dev/null
    export PIP_INDEX_URL="https://pypi.org/simple"
 
@@ -1173,9 +1174,9 @@ PY
    # Python bindings are not importable, that plugin returns None and vLLM
    # SILENTLY falls back to UnspecifiedPlatform -- it imports fine and even
    # runs torch on the GPU, but the engine never selects the ROCm backend.
-   # (Confirmed on this cluster: without amdsmi, current_platform resolved
-   # to UnspecifiedPlatform with device_name None; with it, RocmPlatform /
-   # is_rocm True and offline generation works.) The pytorch module does
+   # (Without amdsmi, current_platform resolves to UnspecifiedPlatform with
+   # device_name None; with it, RocmPlatform / is_rocm True and offline
+   # generation works.) The pytorch module does
    # NOT ship amdsmi, so install the ROCm-provided bindings (ABI-tied to
    # ${ROCM_MODULE_NAME}) into the SAME prefix. Two ROCm-tree layouts exist:
    #   - ROCm <=7.x: share/amd_smi is a full pip package (pyproject.toml/

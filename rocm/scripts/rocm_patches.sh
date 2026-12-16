@@ -387,7 +387,7 @@ rocm_version_to_patches() {
       # the rocm-7.2.2 source tag (same projects/rocprofiler-systems
       # VERSION 1.3.0 baseline as 7.2.0 / 7.2.1).  Verified by running
       # the in-tree builder against /shared/apps/ubuntu/opt/rocm-7.2.2
-      # on the AAC6 Ubuntu 22.04 hosts (rocprof-sys SIGSEGV regression
+      # on the Ubuntu 22.04 hosts (rocprof-sys SIGSEGV regression
       # reproducer in MPI_Ghost_Exchange_Ver2_Rocprof-Sys passes
       # post-overlay; see slurm-9046).
       7.2.2)            echo "rccl-sb6033 rocprof-sys-1.3.0 rocprof-compute" ;;
@@ -494,10 +494,10 @@ rocm_version_to_patches() {
       # sessions. The bundle is a binary drop-in (no build): it takes
       # librocprofiler-sdk* out of an official post-fix tree and shadows
       # the site install. It soft no-ops (43) when no such donor tree is
-      # on the cluster, so listing the whole 10.* line here is safe.
+      # present, so listing the whole 10.* line here is safe.
       #
-      # `rocm-smi-restore`: some 10.1 nightlies (verified a20260905 ..
-      # a20260910 on this cluster) dropped the rocm-smi-dev payload -- the
+      # `rocm-smi-restore`: some 10.1 nightlies (e.g. a20260905 ..
+      # a20260910) dropped the rocm-smi-dev payload -- the
       # tree ships only include/rocm_smi/rocm_smi_logger.h with NO
       # rocm_smi.h and NO lib/librocm_smi64.so*, which breaks every
       # consumer that compiles against <rocm_smi/rocm_smi.h> and links
@@ -1728,7 +1728,7 @@ rocprof_compute_detail_block() {
       6.3.1) echo 'Upstream tag `rocm-6.3.1` resolves to commit `2ef01fb`, upstream VERSION `3.0.0` (same commit as rocm-6.3.2 and rocm-6.3.3; only CMakeLists.txt differs from rocm-6.3.0).' ;;
       6.3.2) echo 'Upstream tag `rocm-6.3.2` resolves to commit `2ef01fb`, upstream VERSION `3.0.0` (same commit as rocm-6.3.1 and rocm-6.3.3).' ;;
       6.3.3) echo 'Upstream tag `rocm-6.3.3` resolves to commit `2ef01fb`, upstream VERSION `3.0.0`.' ;;
-      6.3.4) echo 'No upstream `rocm-6.3.4` tag exists; build.sh falls back to the most recent 6.3.x tag (`rocm-6.3.3` / commit `2ef01fb`, upstream VERSION `3.0.0`).  In-distribution VERSION.sha on this cluster is `dc8dc2c3`.' ;;
+      6.3.4) echo 'No upstream `rocm-6.3.4` tag exists; build.sh falls back to the most recent 6.3.x tag (`rocm-6.3.3` / commit `2ef01fb`, upstream VERSION `3.0.0`).' ;;
       6.4.0) echo 'Upstream tag `rocm-6.4.0` resolves to commit `62bf58c`, upstream VERSION `3.1.0`.' ;;
       6.4.1) echo 'Upstream tag `rocm-6.4.1` resolves to commit `7b25d958`, upstream VERSION `3.1.0`.' ;;
       6.4.2) echo 'Upstream tag `rocm-6.4.2` resolves to commit `3c7933e1`, upstream VERSION `3.1.1`.' ;;
@@ -3152,7 +3152,7 @@ for bundle in ${PATCH_BUNDLES}; do
          # In-place restore of the dropped rocm-smi-dev header + library
          # into the SDK tree from a donor sibling. No build, no modulefile
          # edit, no ELF modification. Exit 43 = soft skip (tree already
-         # ships rocm_smi, or no donor tree on this cluster).
+         # ships rocm_smi, or no donor tree present).
          restore_rocm_smi
          bundle_rc=$?
          if [ "${bundle_rc}" -eq 0 ]; then

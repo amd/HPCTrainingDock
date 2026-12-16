@@ -50,18 +50,17 @@ MODULE_PATH=/etc/lmod/modules/ROCmPlus/kokkos
 # by default (parity with the other extras leaf scripts); set to 0 to
 # short-circuit early with NOOP_RC.
 BUILD_KOKKOS=1
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 # Kokkos AMD GPU arch flags. Defaults are OFF; turned ON per-arch below
-# from semicolon-separated AMDGPU_GFXMODEL. This cluster's gfx942 nodes
-# are MI300A (APU mode), hence the _APU variant; on MI300X dGPU clusters
-# this should be Kokkos_ARCH_AMD_GFX942 (no _APU). The legacy gfx900 /
-# Kokkos_ARCH_VEGA90A path was removed (not present on this cluster, and
-# the variable was never plumbed into the cmake call anyway).
+# from semicolon-separated AMDGPU_GFXMODEL. gfx942 in APU mode (MI300A)
+# uses the _APU variant; on MI300X dGPU systems use Kokkos_ARCH_AMD_GFX942
+# (no _APU). The legacy gfx900 / Kokkos_ARCH_VEGA90A path was removed (the
+# variable was never plumbed into the cmake call anyway).
 KOKKOS_ARCH_AMD_GFX90A="OFF"
 KOKKOS_ARCH_AMD_GFX942_APU="OFF"
 # gfx950 (MI350) is a discrete GPU, so it uses the plain GFX950 flag (no _APU).
 KOKKOS_ARCH_AMD_GFX950="OFF"
-KOKKOS_VERSION="4.7.04"
+KOKKOS_VERSION="5.3.0"
 # --kokkos-pr N: build from github.com/kokkos/kokkos pull/N/head instead of the
 # ${KOKKOS_VERSION} tag. Needed for multi-arch (several -DKokkos_ARCH_AMD_* ON at
 # once): until PR 9384 lands, kokkos_arch.cmake's check_amdgpu_arch() raises
@@ -75,9 +74,9 @@ KOKKOS_GIT_REF=""
 # Host CPU arch. ZEN4 keeps the previous hardcoded behaviour. This is a separate
 # axis from AMDGPU_GFXMODEL and it does NOT follow it: a GPU multi-arch build is
 # still a single-host-arch build. ZEN4 implies KOKKOS_ARCH_AVX512XEON, and an
-# AVX-512 binary dies with SIGILL on a CPU without it -- e.g. AAC6's MI250 nodes
-# (EPYC 7643, Zen3, no avx512 in /proc/cpuinfo) vs its MI300A nodes (Zen4 cores,
-# avx512f present). So an install meant to serve both families must be built to
+# AVX-512 binary dies with SIGILL on a CPU without it -- e.g. MI250 hosts may be
+# EPYC 7643 (Zen3, no avx512 in /proc/cpuinfo) while MI300A hosts are Zen4
+# (avx512f present). So an install meant to serve both families must be built to
 # the OLDEST host CPU in that set (ZEN3 here); newer CPUs run it fine.
 KOKKOS_CPU_ARCH="ZEN4"
 KOKKOS_PATH=/opt/rocmplus-${ROCM_VERSION}/kokkos-v${KOKKOS_VERSION}
@@ -280,8 +279,8 @@ fi
 
 # ── afar SDK incompatibility detection ───────────────────────────────
 # AMD's pre-release "AFAR" ROCm drops (rocm-afar-22.x, rocm-afar-7.0.5)
-# are runtime-only / partial SDKs. Verified empirically on this cluster
-# (audit_2026_05_06, job 8490, log_kokkos_05_06_2026.txt:96):
+# are runtime-only / partial SDKs, so required build-time components can be
+# missing. Example probe for rocThrust:
 #
 #   afar-22.1.0  $ find <ROCM_PATH> -name 'rocthrust*'
 #                -> 0 matches  (no headers, no libs, no cmake config)
@@ -290,9 +289,9 @@ fi
 #
 # kokkos's cmake/Modules/FindTPLROCTHRUST.cmake:11 calls
 # find_package(rocthrust) which fails with "Could not find a package
-# configuration file provided by 'rocthrust'". Skipping here turns
-# 8490-style FAILED kokkos(rc=1) into the correct SKIPPED(no-op)
-# bucket on afar-22.1.0.
+# configuration file provided by 'rocthrust'". Skipping here turns a
+# FAILED kokkos(rc=1) into the correct SKIPPED(no-op) bucket on such
+# partial SDKs.
 #
 # Probe shape: gated on `${ROCM_PATH}` matching `*afar*` AND no
 # rocthrust-config.cmake. Self-corrects if AMD ships rocthrust in a
@@ -499,12 +498,10 @@ else
 
       # Parse semicolon-separated AMDGPU_GFXMODEL. main_setup.sh passes
       # multi-arch values like "gfx90a;gfx942" by design (see
-      # bare_system/main_setup.sh:79); the prior strict-equality chain
-      # matched none of them on this cluster and left every Kokkos_ARCH_*
-      # empty, which made Kokkos 4.7's check_amd_apu() autodetection
-      # fire and fail. Audited as the kokkos rc=1 cause in
-      # slurm-7950-rocmplus-7.0.2.out (log_kokkos line 53). Multi-arch
-      # builds are supported by Kokkos 4.5+.
+      # bare_system/main_setup.sh:79); a strict-equality match on the whole
+      # string matches none of them and leaves every Kokkos_ARCH_* empty,
+      # which makes Kokkos 4.7's check_amd_apu() autodetection fire and fail
+      # (kokkos exits rc=1). Multi-arch builds are supported by Kokkos 4.5+.
       case ";${AMDGPU_GFXMODEL};" in
          *";gfx90a;"*) KOKKOS_ARCH_AMD_GFX90A="ON" ;;
       esac
@@ -774,7 +771,7 @@ else
    # has no prereq-any) -- PrgEnv-amd-new is responsible for loading both names
    # so that AND is satisfied. On Environment Modules 4.x/5.x `prereq` is ANY-of,
    # so listing both is fine there too, and rocm-new/<ver> is simply never loaded
-   # on a stock site (e.g. AAC6), where rocm/<ver> alone satisfies it. Lmod uses
+   # on a stock site, where rocm/<ver> alone satisfies it. Lmod uses
    # prereq_any().
    _RPV="${ROCM_MODULE_NAME##*/}"
    case "${ROCM_MODULE_NAME}" in

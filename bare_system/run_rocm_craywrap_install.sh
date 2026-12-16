@@ -1,12 +1,12 @@
 #!/bin/bash
 #
-# run_rocm_craywrap_install.sh -- AAC7-side "extract + Cray-module" step for a
+# run_rocm_craywrap_install.sh -- Cray-side "extract + Cray-module" step for a
 # NUMERIC ROCm tree that was built elsewhere (e.g. the almalinux-9.6 docker
-# build produced on AAC6 in the sh5_cpx_admin_long queue) and transferred over.
+# build produced on a separate build host) and transferred over.
 #
 # The numeric docker pipeline (run_rocm_build.sh) emits Lmod/numeric-shaped
 # modulefiles, NOT the Cray PrgEnv-amd-new ecosystem. On the Cray login node
-# (AAC7, no Docker) we therefore:
+# (which here has no Docker) we therefore:
 #   1. extract the staged tree tarball into ${TOP_INSTALL_PATH}/rocm-<ver>,
 #   2. write a base rocm/<ver> modulefile (classic Tcl on Cray),
 #   3. emit per-package amdclang/hipfort/opencl modulefiles,
@@ -340,7 +340,7 @@ ${SUDO} tee "${MODULE_FILE}" >/dev/null <<EOF
 
 conflict rocm
 
-module-whatis "ROCm ${ROCM_NUMERIC} (numeric build, Cray-wrapped on AAC7)"
+module-whatis "ROCm ${ROCM_NUMERIC} (numeric build, Cray-wrapped)"
 
 set base  ${INSTALL_DIR}
 
@@ -365,7 +365,7 @@ ${SUDO} tee "${MODULE_FILE}" >/dev/null <<EOF
 whatis("Name: ROCm")
 whatis("Version: ${ROCM_NUMERIC}")
 whatis("Category: AMD")
-whatis("Source: numeric build (almalinux 9.6, family ${AMDGPU_FAMILY}), Cray-wrapped on AAC7")
+whatis("Source: numeric build (almalinux 9.6, family ${AMDGPU_FAMILY}), Cray-wrapped")
 whatis("Built by: ${LEAF_SCRIPT_NAME}@${LEAF_SCRIPT_COMMIT:0:12} (${LEAF_SCRIPT_DIRTY})")
 
 local base  = "${INSTALL_DIR}"

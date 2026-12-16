@@ -1,10 +1,10 @@
 #!/bin/bash
 # Copyright (c) 2025 Advanced Micro Devices, Inc. All Rights Reserved.
 # Description: Script to push uids, gids and add to slurm partitions
-# Author: Bob.Robey@amd.com
+# Author: AMD
 # Revision: V1.0
 # V1.0: Initial version
-# Heavily modified from Ozzie Moreno's script
+# Heavily modified from an earlier script
 
 DRY_RUN=0
 VERBOSE=1

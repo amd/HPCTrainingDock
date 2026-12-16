@@ -124,14 +124,14 @@ LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$
 : ${URL_BASE:="https://repo.radeon.com/rocm/misc/flang"}
 # LOCAL_TARBALL_INPUT: when set to an existing .tar.bz2 path, Phase 1 URL
 # discovery + the Phase 2 wget are skipped and this file is extracted
-# directly. This is the AAC6-build -> transfer -> AAC7-extract path: the
+# directly. This is the build-host -> transfer -> Cray-extract path: the
 # build node stages the flang tarball, the Cray login node extracts it and
 # writes the modulefiles. The release/family/numeric still come from the
 # usual flags/filename so the install-dir + modulefile names are unchanged.
 : ${LOCAL_TARBALL_INPUT:=""}
 # STAGE_ONLY_DIR: when set, Phase 1 discovery (incl. the .pre/ fallback) +
 # Phase 2 download run as usual but the tarball is saved into this dir and the
-# script EXITS before extract. AAC6 build-host half of the transfer pipeline.
+# script EXITS before extract. Build-host half of the transfer pipeline.
 : ${STAGE_ONLY_DIR:=""}
 # PE_VERSION: stock PrgEnv-amd version that the generated
 # PrgEnv-amd-new/<pe>-<rocm> ecosystem wraps (Cray only). "" = auto-detect
@@ -205,11 +205,11 @@ Usage: $0 [opts]
                                 no tarball is needed (default ${MODULES_ONLY})
   --local-tarball PATH          extract this already-downloaded flang .tar.bz2
                                 instead of discovering + wget-ing it (the
-                                AAC6-build -> transfer -> AAC7-extract path).
+                                build-host -> transfer -> Cray-extract path).
                                 --therock-afar-release is still required so the
                                 install dir + module names are deterministic.
   --stage-only DIR              discover (incl. .pre/ fallback) + download the
-                                tarball into DIR and EXIT before extract (AAC6
+                                tarball into DIR and EXIT before extract (the
                                 build-host half). Mutually exclusive with
                                 --local-tarball.
   --pe-version VER              stock PrgEnv-amd version the generated
@@ -537,7 +537,7 @@ echo "============================================================"
 KEEP_LOCAL_TARBALL=0
 
 if [[ -n "${LOCAL_TARBALL_INPUT}" ]]; then
-   # ---- --local-tarball mode: AAC6-build -> transfer -> AAC7-extract ----
+   # ---- --local-tarball mode: build-host -> transfer -> Cray-extract ----
    # The build node already wget'd the flang tarball and shipped it here;
    # skip URL discovery + download entirely and extract this file in place.
    if [[ ! -f "${LOCAL_TARBALL_INPUT}" ]]; then
@@ -1117,7 +1117,7 @@ emit_per_package_modulefiles \
 # generically useful (emit for every install) while the PrgEnv-amd-new
 # ecosystem (which wires PKG_CONFIG_PATH at the in-tree .pc and exposes the
 # craype cc/CC/ftn wrappers against this SDK) is Cray-only. This is what makes
-# a TheRock-AFAR drop on AAC7 behave "like 7.13.0" -- without it the flang
+# a TheRock-AFAR drop on a Cray site behave "like 7.13.0" -- without it the flang
 # drop is invisible to the Cray compiler wrappers.
 echo "============================================================"
 echo "  Phase 5c: pkg-config file + (Cray) PrgEnv-amd-new ecosystem"

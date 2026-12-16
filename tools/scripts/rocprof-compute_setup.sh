@@ -16,7 +16,7 @@ if [[ " $* " == *" --amdgpu-gfxmodel "* ]]; then
 else
    AMDGPU_GFXMODEL=$(rocminfo 2>/dev/null | grep gfx | sed -e 's/Name://' | head -1 | sed 's/ //g' || true)
 fi
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 GITHUB_BRANCH="develop"
 # --replace 1: rm -rf prior install dir + ${GITHUB_BRANCH}.lua before build.
 # --keep-failed-installs 1: skip EXIT-trap fail-cleanup. See hypre_setup.sh.

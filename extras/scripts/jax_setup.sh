@@ -88,7 +88,7 @@ ensure_os_packages() {
 LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
 
 # Variables controlling setup process
-ROCM_VERSION=7.2.0
+ROCM_VERSION=7.2.4
 BUILD_JAX=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-AI/jax
 AMDGPU_GFXMODEL_INPUT=""
@@ -840,13 +840,13 @@ else
       export JAX_PLATFORMS="rocm,cpu"
 
       # Bazel output_base off NFS, per-job. By default bazel writes its
-      # server state and external/ tree under ${HOME}/.cache/bazel which
-      # on this cluster is NFS (/home/admin), producing the warning
-      #   WARNING: Output base '/home/admin/.cache/bazel/_bazel_admin/...'
+      # server state and external/ tree under ${HOME}/.cache/bazel. When
+      # ${HOME} is on NFS, bazel writes its output base on NFS and warns
+      #   WARNING: Output base '.../.cache/bazel/_bazel_<user>/...'
       #     is on NFS. This may lead to surprising failures and undetermined
       #     behavior.
-      # observed in the tensorflow run of job 7974 and equally applicable
-      # to jax (same bazel server, different workspace). Putting it under
+      # (the same applies to the tensorflow build: same bazel server,
+      # different workspace). Putting it under
       # the per-job mktemp ${JAX_BUILD_ROOT} keeps each build independent
       # AND off NFS. Cleaned up by the EXIT trap on JAX_BUILD_ROOT.
       # Used below in every `python3 build/build.py` invocation as

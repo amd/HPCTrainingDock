@@ -78,7 +78,7 @@ MARKER_EOF
 }
 
 # Variables controlling setup process
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 BUILD_FTORCH=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-AI/ftorch
 # Skip rocminfo autodetect if --amdgpu-gfxmodel was supplied. Under

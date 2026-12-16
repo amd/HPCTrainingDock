@@ -15,7 +15,7 @@
 
 set -eo pipefail
 
-: ${ROCM_VERSION:="6.4.1"}
+: ${ROCM_VERSION:="7.2.4"}
 : ${ROCM_INSTALLPATH:="/opt/"}
 : ${USE_MAKEFILE:="1"}
 : ${PYTHON_VERSION_INPUT:=""}

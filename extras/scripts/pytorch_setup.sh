@@ -125,7 +125,7 @@ preflight_modules() {
    echo "preflight: all required modules loaded."
 }
 
-ROCM_VERSION=7.2.0
+ROCM_VERSION=7.2.4
 # Skip rocminfo autodetect if --amdgpu-gfxmodel was supplied. Under
 # `set -eo pipefail`, an unguarded rocminfo can kill the script when
 # the SDK is built against a newer glibc than the host (ROCm 7.2.3
@@ -1046,6 +1046,13 @@ usage()
    echo "--module-path [ MODULE_PATH ] default $MODULE_PATH"
    echo "--rocm-version [ ROCM_VERSION ] default $ROCM_VERSION"
    echo "--use-wheel [ USE_WHEEL ] build with a wheel instead of from source, default is $USE_WHEEL"
+   echo "    Wheel indices by ROCm: <=7.2.x legacy manylinux; 7.10..7.13 TheRock per-gfx;"
+   echo "    10.0.0/10.1.0/10.2.0 TheRock whl-next (stable.repo.amd.com/rocm/whl-next, gfx90a/gfx942/gfx950)."
+   echo "    On the whl-next path torch availability is probed LIVE from the index for the build python,"
+   echo "      so the published (torch, ROCm, CPython) set is always current. Default is the newest torch"
+   echo "      for the ROCm version; vision/audio are auto-matched and triton is bundled inside torch."
+   echo "      whl-next installs torch/vision/audio (+ amd-*-device-<gfx>) only; flash-attn/sageattention/"
+   echo "      deepspeed are skipped. An unpublished --pytorch-version/python is rejected with the live grid."
    echo "--replace [ 0|1 ] remove prior pytorch+companion installs and modulefiles before building, default $REPLACE"
    echo "--keep-failed-installs [ 0|1 ] skip EXIT-trap cleanup of partial installs on failure, default $KEEP_FAILED_INSTALLS"
    exit 1
@@ -1368,6 +1375,153 @@ done
 # of CLI ordering.
 resolve_pytorch_stack_versions
 
+# ── whl-next (ROCm 10.x) wheel-install resolution ─────────────────────
+# AMD's TheRock "whl-next" index (https://stable.repo.amd.com/rocm/whl-next/)
+# publishes prebuilt torch / torchvision / torchaudio for ROCm 10.0.0, 10.1.0
+# and 10.2.0 (tagged +rocm<ver>) for gfx90a / gfx942 / gfx950. Verified from
+# the index + pip dry-runs (2026-12):
+#   * It is a single FLAT index. torch pulls the AMD ROCm runtime itself
+#     (rocm[libraries] -> rocm-sdk-core / rocm-sdk-libraries) and declares its
+#     EXACT triton pin, which pip resolves automatically -- so we do NOT pin
+#     triton here.
+#   * A bare `torch` install does NOT bring any GPU code objects; the per-gfx
+#     kernels live in amd-torch-device-<gfx> (which also pulls
+#     rocm-sdk-device-<gfx>) and amd-torchvision-device-<gfx>. We therefore
+#     install those device wheels alongside torch / torchvision below.
+# Only a sparse subset of (torch, ROCm, CPython) cells is published. Gate
+# PYTORCH_VERSION HERE -- before INSTALL_PATH / *_PATH are built from it below --
+# by probing the LIVE index for the build python's CPython tag (so the set of
+# usable versions, and the implicit python floor, is always current rather than
+# a stale hardcoded table), then pick the newest-stable torchvision/torchaudio
+# companions for the same cell. The default is the newest stable torch for the
+# ROCm version + build python. whlnext_supported_matrix prints the full live
+# support grid on every rejection so the user never has to browse the index by
+# hand.
+WHLNEXT_INDEX="https://stable.repo.amd.com/rocm/whl-next"
+
+# List the versions of package $1 published on whl-next for ROCm $2 and the
+# running interpreter's CPython tag $3 (e.g. cp311), oldest first. Reads the
+# LIVE flat PEP-503 index so availability (and the implied CPython floor) is
+# never a stale hardcoded table -- the index filters wheels per python tag, so
+# whatever a given build python can actually install is exactly what shows up.
+whlnext_list_versions() {
+   curl -fsSL "${WHLNEXT_INDEX}/$1/" 2>/dev/null \
+      | grep -oE "$1-[0-9][^\"]*\.whl" \
+      | grep -E "\+rocm$2-$3-" \
+      | sed -E "s/^$1-([0-9][^+]*)\+.*/\1/" \
+      | sort -uV
+}
+
+# Newest published version of package $1 (ROCm $2, CPython tag $3), preferring
+# a stable release over any prerelease (aN/bN/rcN, e.g. 0.29.0a0) and only
+# falling back to a prerelease when that is all that exists.
+whlnext_newest_stable() {
+   local all stable
+   all=$(whlnext_list_versions "$1" "$2" "$3")
+   stable=$(echo "${all}" | grep -vE '[0-9](a|b|rc)[0-9]*$' | sort -V | tail -1)
+   if [ -n "${stable}" ]; then echo "${stable}"; else echo "${all}" | sort -V | tail -1; fi
+}
+
+# Print the LIVE support grid (published torch versions x CPython tags) for
+# every whl-next ROCm, so a rejected request never has to browse the index by
+# hand. torchvision/torchaudio track torch; triton is bundled inside torch.
+whlnext_supported_matrix() {
+   local r rows
+   echo "  ---------------------------------------------------------------------------" >&2
+   echo "  whl-next published torch wheels (live: ${WHLNEXT_INDEX})" >&2
+   echo "    gfx: gfx90a | gfx942 | gfx950   (torchvision/torchaudio auto-matched; triton bundled by torch)" >&2
+   echo "    each torch version lists the CPython tags it is published for (= the usable build pythons):" >&2
+   for r in 10.0.0 10.1.0 10.2.0; do
+      rows=$(curl -fsSL "${WHLNEXT_INDEX}/torch/" 2>/dev/null \
+         | grep -oE "torch-[0-9][^\"]*\.whl" \
+         | grep -E "\+rocm${r}-cp" \
+         | sed -E "s/^torch-([0-9][^+]*)\+rocm[0-9.]*-(cp[0-9]+)-.*/\1:\2/" \
+         | sort -uV \
+         | awk -F: '{if($1!=v){if(v!="")print "      torch "v" ("t")";v=$1;t=$2}else{t=t" "$2}} END{if(v!="")print "      torch "v" ("t")"}')
+      echo "    ROCm ${r}:" >&2
+      if [ -n "${rows}" ]; then echo "${rows}" >&2; else echo "      (no wheels reachable -- check network to ${WHLNEXT_INDEX})" >&2; fi
+   done
+   echo "  ---------------------------------------------------------------------------" >&2
+}
+WHLNEXT=0
+WHLNEXT_TORCH_DEVICE=""
+WHLNEXT_VISION_DEVICE=""
+if [ "${USE_WHEEL}" == "1" ] && [ "$(echo ${ROCM_VERSION} | cut -f1 -d.)" == "10" ]; then
+   WHLNEXT=1
+   case "${AMDGPU_GFXMODEL}" in
+      gfx90a|gfx942|gfx950) ;;
+      *)
+         echo "ERROR: --use-wheel (ROCm 10 whl-next) supports AMDGPU_GFXMODEL in {gfx90a, gfx942, gfx950}; got '${AMDGPU_GFXMODEL}'." >&2
+         whlnext_supported_matrix
+         exit 1
+         ;;
+   esac
+   case "${ROCM_VERSION}" in
+      10.0.0|10.1.0|10.2.0) ;;
+      *)
+         echo "ERROR: --use-wheel whl-next supports ROCm 10.0.0, 10.1.0, 10.2.0; got '${ROCM_VERSION}'." >&2
+         echo "       Omit --use-wheel to build from source for other 10.x point releases." >&2
+         whlnext_supported_matrix
+         exit 1
+         ;;
+   esac
+   if ! command -v curl >/dev/null 2>&1; then
+      echo "ERROR: --use-wheel whl-next resolution needs 'curl' to query ${WHLNEXT_INDEX}; please install curl (or load a module providing it)." >&2
+      exit 1
+   fi
+   # CPython tag of the build interpreter (PYTHON_VERSION is the bare minor,
+   # but tolerate a "3.NN" form too). The index only serves wheels built for
+   # this exact tag, so the probe below is implicitly python-correct.
+   _pytag="cp3${PYTHON_VERSION##*.}"
+   WHLNEXT_TORCH_AVAIL=$(whlnext_list_versions torch "${ROCM_VERSION}" "${_pytag}" | tr '\n' ' ')
+   if [ -z "${WHLNEXT_TORCH_AVAIL// /}" ]; then
+      echo "ERROR: whl-next has no torch wheels for ROCm ${ROCM_VERSION} + CPython 3.${PYTHON_VERSION##*.} (${_pytag})." >&2
+      echo "       Use a build python whose CPython tag is published (see the grid below), or a different ROCm." >&2
+      whlnext_supported_matrix
+      exit 1
+   fi
+   WHLNEXT_TORCH_DEFAULT=$(whlnext_newest_stable torch "${ROCM_VERSION}" "${_pytag}")
+   if [ "${PYTORCH_VERSION_USER_SET}" != "1" ]; then
+      PYTORCH_VERSION="${WHLNEXT_TORCH_DEFAULT}"
+      echo "[whl-next] --pytorch-version not set; defaulting to newest for ROCm ${ROCM_VERSION} / py3.${PYTHON_VERSION##*.}: ${PYTORCH_VERSION}"
+   fi
+   case " ${WHLNEXT_TORCH_AVAIL} " in
+      *" ${PYTORCH_VERSION} "*) ;;
+      *)
+         echo "ERROR: torch ${PYTORCH_VERSION} is not published on whl-next for ROCm ${ROCM_VERSION} + CPython 3.${PYTHON_VERSION##*.}." >&2
+         echo "       Published for this ROCm + python: ${WHLNEXT_TORCH_AVAIL}" >&2
+         echo "       (pick one of those with --pytorch-version, or change ROCm / build python.)" >&2
+         whlnext_supported_matrix
+         exit 1
+         ;;
+   esac
+   # torchvision / torchaudio companions: newest published for this ROCm +
+   # python. On whl-next these couple loosely to torch (one vision/audio wheel
+   # serves a range of torch minors), so the newest pairs with the default
+   # newest torch, consistent with how the 7.1x wheel path pins companions
+   # independently. They get the +rocm<ver> tag appended downstream.
+   TORCHVISION_VERSION=$(whlnext_newest_stable torchvision "${ROCM_VERSION}" "${_pytag}")
+   TORCHAUDIO_VERSION=$(whlnext_newest_stable torchaudio "${ROCM_VERSION}" "${_pytag}")
+   if [ -z "${TORCHVISION_VERSION}" ] || [ -z "${TORCHAUDIO_VERSION}" ]; then
+      echo "ERROR: whl-next is missing a torchvision/torchaudio wheel for ROCm ${ROCM_VERSION} + CPython 3.${PYTHON_VERSION##*.}." >&2
+      echo "       resolved torchvision='${TORCHVISION_VERSION}' torchaudio='${TORCHAUDIO_VERSION}'." >&2
+      whlnext_supported_matrix
+      exit 1
+   fi
+   TORCHVISION_VERSION_USER_SET=1
+   TORCHAUDIO_VERSION_USER_SET=1
+   PYTORCH_VERSION_USER_SET=1
+   # Per-gfx device-code wheels. amd-torch-device-<gfx> pulls torch +
+   # rocm-sdk-device-<gfx> (the gfx kernels) + the matching triton;
+   # amd-torchvision-device-<gfx> does the same for vision. These specs are
+   # appended to the torch / torchvision install commands below so pip
+   # resolves each target in a single pass.
+   WHLNEXT_TORCH_DEVICE="amd-torch-device-${AMDGPU_GFXMODEL}==${PYTORCH_VERSION}+rocm${ROCM_VERSION}"
+   WHLNEXT_VISION_DEVICE="amd-torchvision-device-${AMDGPU_GFXMODEL}==${TORCHVISION_VERSION}+rocm${ROCM_VERSION}"
+   echo "[whl-next] resolved: torch=${PYTORCH_VERSION} vision=${TORCHVISION_VERSION} audio=${TORCHAUDIO_VERSION} device=${AMDGPU_GFXMODEL} (triton bundled by torch) | ROCm ${ROCM_VERSION}, py3.${PYTHON_VERSION##*.}"
+   unset _pytag
+fi
+
 # ── Build-python floor: select a build python that meets the PT floor ──
 # Modern PyTorch (>=2.9) and the AOTriton releases those PTs pin
 # (>=0.10b) require python >=3.10; AOTriton's cmake does a hard
@@ -1518,8 +1672,8 @@ fi
 
 # ── afar SDK incompatibility detection ───────────────────────────────
 # AMD's pre-release "AFAR" ROCm drops (rocm-afar-22.x, rocm-afar-7.0.5)
-# are runtime-only / partial SDKs. Verified empirically on this cluster
-# (audit_2026_05_06, job 8489, log_pytorch_05_06_2026.txt:46050-46089):
+# are runtime-only / partial SDKs, so required build-time components can be
+# missing. Example probe:
 #
 #   afar-22.2.0  $ ls <ROCM_PATH>/lib/libMIOpen*
 #                -> No such file or directory
@@ -1530,7 +1684,7 @@ fi
 #
 # pytorch's cmake find_package(miopen) loads miopen-config.cmake (which
 # IS present on afar) and then dies at the IMPORTED_LOCATION existence
-# check on libMIOpen.so. Skipping here turns 8489-style FAILED pytorch
+# check on libMIOpen.so. Skipping here turns a FAILED pytorch
 # (rc=1) into the correct SKIPPED(no-op) bucket and saves ~3.5h of
 # CPU per afar sweep on a build that has no chance.
 #
@@ -1946,9 +2100,17 @@ else
             WHEEL_PIP_INDEX_OPT="--index-url https://repo.amd.com/rocm/whl/${THEROCK_GFX_SEGMENT}/"
             WHEEL_TORCH_LOCAL_VER="+rocm${ROCM_VERSION}"
             ;;
+         10.0|10.1|10.2)
+            # TheRock unified "whl-next" flat index. gfx validation, torch
+            # version gating and companion pins were done up top (search
+            # "whl-next (ROCm 10.x) wheel-install resolution"); the per-gfx
+            # device-code wheels are installed right after torchvision below.
+            WHEEL_PIP_INDEX_OPT="--index-url https://stable.repo.amd.com/rocm/whl-next/"
+            WHEEL_TORCH_LOCAL_VER="+rocm${ROCM_VERSION}"
+            ;;
       esac
 
-      pip3 install torch==${PYTORCH_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${PYTORCH_PATH}
+      pip3 install torch==${PYTORCH_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHLNEXT_TORCH_DEVICE} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${PYTORCH_PATH}
 
       export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
 
@@ -1960,7 +2122,7 @@ else
 
       # Installing Torchvision
 
-      pip3 install torchvision==${TORCHVISION_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${TORCHVISION_PATH} --no-build-isolation
+      pip3 install torchvision==${TORCHVISION_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHLNEXT_VISION_DEVICE} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${TORCHVISION_PATH} --no-build-isolation
 
       export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
 
@@ -1969,6 +2131,13 @@ else
       pip3 install --target=${TRANSFORMERS_PATH} transformers --no-build-isolation
 
       export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
+
+      # whl-next installs only what AMD publishes as wheels (torch / vision /
+      # audio / triton + the per-gfx device pkgs). Skip the source-built /
+      # ROCm-finicky extras (sageattention, flash-attention, deepspeed) on
+      # that path -- they are not on the whl-next index and building them from
+      # source is out of scope for a wheel install.
+      if [ "${WHLNEXT}" != "1" ]; then
 
       # Installing Sage Attention
 
@@ -2038,9 +2207,15 @@ else
       # a real ROCm flash_attn.
       BUILD_TARGET="rocm" GPU_ARCHS="$AMDGPU_GFXMODEL" FLASH_ATTENTION_SKIP_CUDA_BUILD="FALSE" python3 setup.py install --prefix=${FLASHATTENTION_PATH}
 
+      fi   # end: skip source-built extras on the whl-next path (sageattention + flash-attention)
+
       export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
 
       # Installing Triton
+      # whl-next: torch pins its exact triton and pip already installed it into
+      # ${PYTORCH_PATH} with torch, so skip the standalone triton install here
+      # (a second copy could diverge from torch's pin).
+      if [ "${WHLNEXT}" != "1" ]; then
 
       ROCM_VERSION_WHEEL=${ROCM_VERSION}
       if [[ `echo ${ROCM_VERSION} | cut -f3-3 -d'.'` == 0 ]]; then
@@ -2063,9 +2238,12 @@ else
       echo "pip3 install ${TRITON_WHEEL_NAME}==${TRITON_VERSION} ${WHEEL_PIP_INDEX_OPT_TRITON} --no-cache-dir --target=${TRITON_PATH} --no-build-isolation"
       pip3 install ${TRITON_WHEEL_NAME}==${TRITON_VERSION} ${WHEEL_PIP_INDEX_OPT_TRITON} --no-cache-dir --target=${TRITON_PATH} --no-build-isolation
 
+      fi   # end: standalone triton install (skipped on whl-next; torch bundles it)
+
       export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
 
-      # Buidling Deep Speed
+      # Buidling Deep Speed (skipped on whl-next: not published as a wheel there)
+      if [ "${WHLNEXT}" != "1" ]; then
 
       # With DS_BUILD_OPS=0 as the base, every op defaults to "off", so we only
       # explicitly enable the training ops we want precompiled. The inference-v2
@@ -2085,6 +2263,8 @@ else
       DS_BUILD_QUANTIZER=1 \
       DS_BUILD_RANDOM_LTD=1 \
       pip3 install --upgrade deepspeed einops psutil pydantic==2.11.9 hjson pydantic-core==2.33.2 msgpack typing_inspection annotated_types py-cpuinfo --no-cache-dir --target=$DEEPSPEED_PATH --no-build-isolation --no-deps
+
+      fi   # end: skip DeepSpeed on the whl-next path
 
       # ── Shebang rewrite (wheel branch) ─────────────────────────────
       # Each pip3 install --target= above ran while the pytorch_build
@@ -2435,16 +2615,13 @@ else
       #   3. /opt/rocm/llvm/bin/ld.lld                      (hardcoded)
       #   4. /usr/bin/ld.lld
       #   5. raise.
-      # On this cluster /opt/rocm does not exist (warewulf imaging put
-      # a different symlink target on every compute node; operator
-      # removed it ~2026-04-22). Compute nodes installed lld:amd64
-      # 1:14.0-55 on 2026-04-26 20:49, which made /usr/bin/ld.lld
-      # appear (LLVM 14). LLD 14 rejects the HSA code-object metadata
-      # that Triton 3.2.0 emits ("ld.lld: error: unknown abi
-      # version:"), nuking the AOTriton kernel codegen across every
-      # gfx target. The ROCm-bundled lld at ${ROCM_PATH}/llvm/bin/ld.lld
-      # is AMD LLD 19.0.0+ on every rocm we deploy and accepts that
-      # metadata cleanly.
+      # When /opt/rocm is absent and only an old /usr/bin/ld.lld is present
+      # (e.g. LLVM 14), Triton falls through to that system linker. LLD 14
+      # rejects the HSA code-object metadata that Triton 3.2.0 emits
+      # ("ld.lld: error: unknown abi version:"), nuking the AOTriton kernel
+      # codegen across every gfx target. The ROCm-bundled lld at
+      # ${ROCM_PATH}/llvm/bin/ld.lld is AMD LLD 19.0.0+ on recent ROCm and
+      # accepts that metadata cleanly.
       #
       # We point Triton at the ROCm-bundled lld via the env var and
       # validate the path before letting the AOTriton clone proceed.

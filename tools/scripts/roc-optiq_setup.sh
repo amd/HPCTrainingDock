@@ -102,7 +102,7 @@ preflight_modules() {
 }
 
 # Variables controlling setup process
-ROCM_VERSION=6.4.3
+ROCM_VERSION=7.2.4
 BUILD_ROC_OPTIQ=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-AMDResearchTools/roc-optiq
 # Skip rocminfo autodetect if --amdgpu-gfxmodel was supplied. Under

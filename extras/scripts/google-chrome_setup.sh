@@ -15,7 +15,7 @@ set -eo pipefail
 # Google Chrome install + Lmod/Tcl modulefile, in the HPCTrainingDock
 # leaf-setup style (mirrors emacs_setup.sh / turbovnc_setup.sh).
 #
-# WHY THIS EXISTS: the no-VNC XFCE desktop on the AAC6 nodes has no browser,
+# WHY THIS EXISTS: the no-VNC XFCE desktop image has no browser,
 # so viewing a Perfetto trace (ui.perfetto.dev) for the TAU/ROCm tutorial is
 # hard. The apt `firefox`/`chromium-browser` packages on Ubuntu 24.04 are snap
 # shims that do not work in this environment, so we install real Google Chrome.

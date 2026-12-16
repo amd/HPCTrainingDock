@@ -44,7 +44,7 @@ preflight_modules() {
 }
 
 # Variables controlling setup process
-ROCM_VERSION=6.4.3
+ROCM_VERSION=7.2.4
 BUILD_INTELLIKIT=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-AMDResearchTools/intellikit
 # Skip rocminfo autodetect if --amdgpu-gfxmodel was supplied. Under
@@ -910,7 +910,7 @@ unset _leaf_dir
 # ROCm prereq: accept rocm-new/<ver> OR rocm/<ver>. Under PrgEnv-amd-new the
 # loaded ROCm module is rocm-new/<ver>, not rocm/<ver>, so a plain
 # `prereq rocm/<ver>` fails there. Widen only when a rocm-new modulefile is
-# discoverable on MODULEPATH (AAC7 / TheRock site); stock sites (AAC6) keep the
+# discoverable on MODULEPATH (TheRock / Cray PrgEnv site); stock sites keep the
 # plain rocm/<ver> prereq. Mirrors hipifly/hdf5/petsc.
 rocm_new_available() {
    local _d _OIFS="${IFS}"; IFS=":"

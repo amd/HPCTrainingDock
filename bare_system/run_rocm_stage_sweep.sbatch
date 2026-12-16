@@ -8,17 +8,17 @@
 #SBATCH --output=slurm-%j-rocm-stage.out
 #SBATCH --error=slurm-%j-rocm-stage.err
 #
-# Phase A of the AAC6-build -> transfer -> AAC7-extract pipeline.
+# Phase A of the build-host -> transfer -> Cray-extract pipeline.
 #
-# Runs on AAC6 (sh5_cpx_admin_long). For each requested token it produces a
+# Runs on the build host. For each requested token it produces a
 # single TRANSFERABLE TARBALL in ${STAGE_DIR} and appends a line to
-# ${STAGE_DIR}/manifest.tsv that Phase B (run_rocm_extract_sweep.sh on AAC7)
+# ${STAGE_DIR}/manifest.tsv that Phase B (run_rocm_extract_sweep.sh on the Cray host)
 # consumes. Nothing is module-wrapped here -- the Cray PrgEnv-amd-new ecosystem
-# is created on AAC7 where the craype wrappers live.
+# is created on the Cray host where the craype wrappers live.
 #
 # Token routing:
 #   numeric (7.2.3)        -> run_rocm_build.sh --distro almalinux 9.6  (FULL
-#                             docker build, ABI-compatible with AAC7), then tar
+#                             docker build, ABI-compatible with the target host), then tar
 #                             the resulting rocm-<v> tree.   kind=numeric
 #   therock-X.Y[.Z]        -> run_rocm_therock_install.sh --stage-only (download
 #                             the distro-agnostic tarball).  kind=therock
@@ -28,7 +28,7 @@
 # Required env (via sbatch --export):
 #   ROCM_VERSIONS   space/comma list of tokens
 #   STAGE_DIR       dir to deposit tarballs + manifest.tsv (must be readable by
-#                   AAC7's rsync pull; e.g. /shared/.../rocm-stage)
+#                   the Cray host's rsync pull; e.g. /shared/.../rocm-stage)
 # Optional env:
 #   AMDGPU_GFXMODEL (default "gfx942;gfx90a")  numeric build target
 #   THEROCK_AMDGPU_FAMILY (default gfx94X-dcgpu) therock/afar family segment
@@ -64,10 +64,10 @@ MANIFEST="${STAGE_DIR}/manifest.tsv"
 SUMMARY="stage_summary_$(date +%Y%m%d_%H%M%S)_job${SLURM_JOB_ID:-local}.out"
 {
    echo "=================================================================="
-   echo " ROCm STAGE sweep (Phase A, AAC6) job ${SLURM_JOB_ID:-local} on $(hostname)"
+   echo " ROCm STAGE sweep (Phase A, build host) job ${SLURM_JOB_ID:-local} on $(hostname)"
    echo " Tokens:          ${VERSIONS[*]}"
    echo " STAGE_DIR:       ${STAGE_DIR}"
-   echo " Numeric distro:  ${DISTRO} ${DISTRO_VERSION}  (AAC7-ABI target)"
+   echo " Numeric distro:  ${DISTRO} ${DISTRO_VERSION}  (target-host ABI)"
    echo " GFX:             ${AMDGPU_GFXMODEL}   therock/afar family ${THEROCK_AMDGPU_FAMILY}"
    echo " Build tree:      ${BUILD_TOP_INSTALL_PATH}"
    echo "=================================================================="
@@ -182,7 +182,7 @@ done
    echo " OK   (${#OK[@]}):   ${OK[*]:-}"
    echo " FAIL (${#FAIL[@]}): ${FAIL[*]:-}"
    echo " Manifest: ${MANIFEST}"
-   echo " Transfer with Phase B (on AAC7):"
+   echo " Transfer with Phase B (on the Cray host):"
    echo "   run_rocm_extract_sweep.sh --from \$(hostname):${STAGE_DIR}"
    echo "=================================================================="
    echo "--- manifest.tsv ---"; cat "${MANIFEST}"

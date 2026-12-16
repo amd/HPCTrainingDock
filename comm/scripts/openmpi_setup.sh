@@ -223,8 +223,8 @@ fi
 #
 # IMPORTANT: must NOT use `[ -w ]` -- the bash test is implemented on top of
 # the NFS client's cached mode/uid view, which can disagree with the
-# server's actual permission decision (observed on this cluster: client
-# said writable, server returned EACCES on the very next mkdir). Instead,
+# server's actual permission decision (e.g. the client reports writable but
+# the server returns EACCES on the very next mkdir). Instead,
 # do a real probe -- atomically create+remove a tempfile -- which exercises
 # the same NFS code path as the subsequent install operations.
 pick_sudo_for()

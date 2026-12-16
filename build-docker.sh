@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 : ${DOCKER_USER:=$(whoami)}
-: ${ROCM_VERSIONS:="6.2.0"}
+: ${ROCM_VERSIONS:="7.2.4"}
 : ${PYTHON_VERSION:="12"}
 : ${BUILD_CI:=""}
 : ${PUSH:=0}

@@ -86,7 +86,7 @@ set -eo pipefail
 # runtime) is a separate build target inside the same KDE source tree
 # ('qmake qcg.pro') that the .deb does not ship. We build it here.
 #
-# WHY A SELF-CONTAINED NFS BUNDLE: like the CubeGUI viewer on this cluster
+# WHY A SELF-CONTAINED NFS BUNDLE: like the CubeGUI viewer
 # (tools/scripts/scorep_setup.sh), the module vendors its OWN Qt5 runtime +
 # graphviz onto NFS and points LD_LIBRARY_PATH / the Qt plugin path / the
 # graphviz plugin dir at them via generated wrappers. The node image only
@@ -98,7 +98,7 @@ set -eo pipefail
 # without it that pane is blank. The module ships its own `dot` + graphviz
 # plugins so the call-graph view works regardless of what is on the node.
 #
-# RUNTIME (the GUI needs a display): load the module inside the AAC6
+# RUNTIME (the GUI needs a display): load the module inside a
 # VNC/noVNC/X11 desktop session, then `qcachegrind callgrind.out.<pid>`.
 # ─────────────────────────────────────────────────────────────────────
 
@@ -423,7 +423,7 @@ ${SUDO} chmod 0755 "${LIBEXEC_DIR}"/*
 # graphics-stack libs that MUST come from the node image (glibc, libstdc++/
 # libgcc_s, the X11/xcb/GL/DRM/wayland/xkbcommon stack). This is the standard
 # AppImage-style "bundle everything but the host base" technique and mirrors
-# how CubeGUI ships its Qt libs on this cluster.
+# how CubeGUI ships its Qt libs.
 bundle_deps() {
    # $1 = ELF object (binary or .so) to read deps from
    local obj="$1"
@@ -609,7 +609,7 @@ if [ "${MODFLAVOR}" = "lua" ]; then
 	  LmodMessage("#  QCachegrind ${QCACHEGRIND_VERSION}")
 	  LmodMessage("#  Run 'qcachegrind callgrind.out.<pid>' to view a callgrind profile.")
 	  LmodMessage("#  The call-graph pane uses the bundled graphviz 'dot'.")
-	  LmodMessage("#  This is a GUI: load it inside the AAC6 VNC/noVNC/X11 desktop.")
+	  LmodMessage("#  This is a GUI: load it inside a VNC/noVNC/X11 desktop.")
 	  LmodMessage("#####################################################################")
 	  LmodMessage("")
 	end
@@ -630,7 +630,7 @@ else
 	  puts stderr "#  QCachegrind ${QCACHEGRIND_VERSION}"
 	  puts stderr "#  Run 'qcachegrind callgrind.out.<pid>' to view a callgrind profile."
 	  puts stderr "#  The call-graph pane uses the bundled graphviz 'dot'."
-	  puts stderr "#  This is a GUI: load it inside the AAC6 VNC/noVNC/X11 desktop."
+	  puts stderr "#  This is a GUI: load it inside a VNC/noVNC/X11 desktop."
 	  puts stderr "#####################################################################"
 	  puts stderr ""
 	}

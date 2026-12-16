@@ -24,8 +24,8 @@ set -uo pipefail
 : ${TIME_PER_JOB:="24:00:00"}        # walltime per version
 : ${MAX_TIME_MIN:="2880"}            # MaxTime of sh5_cpx_admin_long = 48h
 # Order matters: kokkos_setup.sh's multi-arch->single-arch fallback uses
-# the FIRST gfx model in the list when cmake configure fails. This cluster's
-# build node is MI300A (gfx942), so gfx942 must come first to ensure the
+# the FIRST gfx model in the list when cmake configure fails. Put the build
+# host's own gfx model first (e.g. gfx942 for an MI300A build node), so the
 # fallback produces a binary that runs on the build hardware. The list as
 # a whole is also passed verbatim to GPU_TARGETS / --offload-arch in other
 # packages (openmpi, ucx, ucc, scorep), where order is irrelevant.
@@ -110,7 +110,7 @@ set -uo pipefail
 : ${MAX_PARALLEL:=1}
 
 ROCM_VERSIONS_RAW=""
-# PROGRAM_ENVIRONMENTS_RAW: AAC7 (Cray) high-level interface, mirroring
+# PROGRAM_ENVIRONMENTS_RAW: Cray PE high-level interface, mirroring
 # run_rocm_build_sweep.sh. Space-/comma-separated Cray PrgEnv tokens of the
 # form <flavor>/<pe>-<rocm-modulefile-token>, e.g.
 #   PrgEnv-amd-new/8.7.0-7.2.3            -> rocmplus-7.2.3       (amd tree)
@@ -153,8 +153,8 @@ SKIP_MODULE_PREFLIGHT=0
 DRY_RUN=0
 
 # Outbound proxy for compute-node fetches. Leave EMPTY by default: the sbatch
-# worker auto-derives the compute node's own /etc/profile site proxy (AAC7
-# nodes egress through it; e.g. http://172.23.0.12:3128). Use --https-proxy/
+# worker auto-derives the compute node's own /etc/profile site proxy (nodes
+# without direct internet egress through it; e.g. http://proxy.example.net:3128). Use --https-proxy/
 # --http-proxy/--proxy ONLY to override that auto-derivation.
 HTTPS_PROXY_URL="${HTTPS_PROXY_URL:-}"
 HTTP_PROXY_URL="${HTTP_PROXY_URL:-}"
@@ -162,7 +162,7 @@ HTTP_PROXY_URL="${HTTP_PROXY_URL:-}"
 usage() {
    cat <<EOF
 Usage: $0 [opts]
-   --program-environments "p1 p2 ..."  AAC7 (Cray) high-level interface mirroring
+   --program-environments "p1 p2 ..."  Cray PE high-level interface mirroring
                                  run_rocm_build_sweep.sh. Space-/comma-separated Cray
                                  PrgEnv tokens of the form <flavor>/<pe>-<rocm-token>:
                                    PrgEnv-amd-new/8.7.0-7.2.3       -> rocmplus-7.2.3       (amd tree)
@@ -200,13 +200,13 @@ Usage: $0 [opts]
                                      opt          -> /opt + /opt/modules                       (standard system install; default for fresh /opt dev machines once legacy defaults are removed)
                                      nfsapps      -> /nfsapps/opt + /nfsapps/modules           (NFS test tree; Ubuntu 24.04 builds)
                                      shared-apps  -> /shared/apps/ubuntu/opt + /shared/apps/modules/ubuntu/lmodfiles  (LIVE cluster tree; Ubuntu 22.04 -- writes are visible to all users immediately)
-                                     shareddata   -> /shareddata/opt + /shareddata/modules          (AAC7 Cray shared tree; mirrors run_rocm_build_sweep.sh)
+                                     shareddata   -> /shareddata/opt + /shareddata/modules          (Cray shared tree; mirrors run_rocm_build_sweep.sh)
                                    Absolute path form: any value starting with '/' is treated as a parent prefix, expanded to PREFIX/opt + PREFIX/modules.
                                      e.g. --site /nfsapps/ubuntu-22.04 -> /nfsapps/ubuntu-22.04/opt + /nfsapps/ubuntu-22.04/modules
                                      (useful for distro-segregated test trees that don't fit the named presets)
                                  Any explicit --top-* / --rocm-* flag overrides the corresponding preset value (so e.g. \`--site nfsapps --rocm-install-path /opt\` is valid).
    --https-proxy URL             override the compute-node site proxy for HTTPS
-                                 (e.g. http://172.23.0.12:3128). Default: auto-derive
+                                 (e.g. http://proxy.example.net:3128). Default: auto-derive
                                  the compute node's own /etc/profile proxy in the sbatch.
    --http-proxy URL              override the compute-node site proxy for HTTP
       --proxy URL                   shorthand: set BOTH --https-proxy and --http-proxy
@@ -357,7 +357,7 @@ if [[ -n "${SITE}" ]]; then
          _SITE_TOP_MODULE="/shared/apps/modules/ubuntu/lmodfiles"
          ;;
       shareddata)
-         # AAC7 (HPE/Cray) shared tree -- mirrors run_rocm_build_sweep.sh
+         # Cray/HPE shared tree -- mirrors run_rocm_build_sweep.sh
          # so the rocmplus install lands on the same tree the SDK build did.
          _SITE_TOP_INSTALL="/shareddata/opt"
          _SITE_TOP_MODULE="/shareddata/modules"
@@ -580,11 +580,10 @@ SBATCH_FILE="${REPO_ROOT}/bare_system/run_rocmplus_install.sbatch"
 [[ -f "${SBATCH_FILE}" ]] || { echo "ERROR: ${SBATCH_FILE} not found" >&2; exit 1; }
 
 # ---------------- Partition validation / fallback --------------------
-# The built-in default ($PARTITION) is an AAC6 partition (sh5_cpx_admin_long)
-# that does not exist on AAC7. If sinfo is available and the requested
-# partition is not one of this cluster's partitions, fall back to the
-# cluster's DEFAULT partition (the one sinfo marks with a trailing '*')
-# so e.g. `--site shareddata` runs on AAC7 don't have to spell out
+# The built-in default ($PARTITION) may not exist on the cluster you run on.
+# If sinfo is available and the requested partition is not one of the
+# cluster's partitions, fall back to the cluster's DEFAULT partition (the
+# one sinfo marks with a trailing '*') so runs don't have to spell out
 # --partition. An explicit, valid --partition is always honoured; if it is
 # invalid we still fall back (and say so) rather than failing at sbatch.
 if command -v sinfo >/dev/null 2>&1; then

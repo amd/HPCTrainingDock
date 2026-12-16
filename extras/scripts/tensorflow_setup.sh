@@ -8,7 +8,7 @@
 LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
 
 # Variables controlling setup process
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 BUILD_TF=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-AI/tensorflow
 # AMDGPU_GFXMODEL: defer rocminfo autodetect to AFTER arg parsing so that
@@ -61,7 +61,7 @@ declare -A TENSORFLOW_SUPPORTED_VERSIONS=(
    # ── Rows below are NOT from the ROCm install-on-linux docs (which do
    # not yet list these pre-release ROCm trees). They are the TF <-> ROCm
    # build-compatibility matrix verified end-to-end by HPCTrainingDock on
-   # AAC6 (ROCM-25052; is_rocm_build=True + GPUs enumerated for 2.21.0 and
+   # (ROCM-25052; is_rocm_build=True + GPUs enumerated for 2.21.0 and
    # 2.22.0 on ROCm 10.2 nightly).
    # ROCm 7.13.0 introduced TWO source breaks that only the
    # r2.20+/-rocm-enhanced TF branches build through cleanly:
@@ -981,9 +981,8 @@ ROCM_FB_PATCH_EOF
       #     extraction and analysis. Saves ~5-15 min on TF wall time.
       # Force bazel's output_base off NFS. By default bazel uses
       #   ${HOME}/.cache/bazel/_bazel_${USER}/<workspace-hash>
-      # and on this cluster ${HOME} = /home/admin is an NFS mount, which
-      # produces the explicit warning in job 7974:
-      #   WARNING: Output base '/home/admin/.cache/bazel/_bazel_admin/...'
+      # and when ${HOME} is an NFS mount this produces the explicit warning:
+      #   WARNING: Output base '.../.cache/bazel/_bazel_<user>/...'
       #     is on NFS. This may lead to surprising failures and undetermined
       #     behavior.
       # NFS for the bazel server's working state hurts both correctness

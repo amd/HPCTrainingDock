@@ -19,7 +19,7 @@ else
    AMDGPU_GFXMODEL=$(rocminfo 2>/dev/null | grep gfx | sed -e 's/Name://' | head -1 | sed 's/ //g' || true)
 fi
 
-ROCM_VERSION=6.1.0
+ROCM_VERSION=7.2.4
 BUILD_GCC_LATEST=0
 
 SUDO="sudo"

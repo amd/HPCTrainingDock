@@ -124,7 +124,7 @@ HPCTOOLKIT_VERSION=2025.1.2
 # `--hpcviewer-version X.Y.Z` (or HPCVIEWER_VERSION=... env) when a
 # new spack-known release is needed.
 HPCVIEWER_VERSION=2026.0.0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 # MPI module to load so meson's dependency('MPI') finds mpicc/mpicxx and
 # builds hpcprof-mpi. Default "openmpi" matches the Ubuntu/CI image; a Cray
 # PrgEnv-amd-new ships no openmpi module, so main_setup.sh threads

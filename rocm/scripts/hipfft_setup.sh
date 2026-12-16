@@ -8,7 +8,7 @@
 LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$(basename "${BASH_SOURCE[0]}")"
 
 # Variables controlling setup process
-ROCM_VERSION=6.4.3
+ROCM_VERSION=7.2.4
 BUILD_HIPFFT=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/hipfft
 # Skip rocminfo autodetect if --amdgpu-gfxmodel was supplied. Under

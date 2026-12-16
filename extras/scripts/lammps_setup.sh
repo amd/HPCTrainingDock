@@ -55,7 +55,7 @@ else
 fi
 MODULE_PATH=/etc/lmod/modules/ROCmPlus/lammps
 BUILD_LAMMPS=0
-ROCM_VERSION=6.2.0
+ROCM_VERSION=7.2.4
 LAMMPS_VERSION="stable_30Sep2026_update1"
 LAMMPS_GIT_REPO="https://github.com/lammps/lammps.git"
 INSTALL_PATH=/opt/rocmplus-${ROCM_VERSION}/lammps-v${LAMMPS_VERSION}

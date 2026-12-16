@@ -2,7 +2,7 @@
 
 sudo apt-get install unzip liblzma-dev
 
-ROCM_VERSION=6.4.2
+ROCM_VERSION=7.2.4
 AMDGPU_GFXMODEL=gfx90a,gfx942
 INSTALL_PATH=/opt/rocm-$ROCM_VERSION
 MODULE_PATH=/etc/lmod/modules/ROCm

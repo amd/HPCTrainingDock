@@ -32,7 +32,7 @@
 #                           which one wins depends on the code and the domain
 #                           decomposition, so measure both rather than assuming.
 #
-# Budgets are per GPU family and were measured on AAC6; see README.md.
+# Budgets are per GPU family; see README.md.
 #   a rank holds min(GPU_MAX_HW_QUEUES, streams it uses) + 1 compute queues
 #   gfx942 (MI300A): 24 queues, and <= 6 ranks per partitioned (CPX) GPU
 #   gfx90a (MI250):  21 queues; its process limit is unreachable without first

@@ -16,7 +16,7 @@ LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$
 # sync`). So this module:
 #   * installs the primus-cli wheel (--no-deps) into a versioned prefix,
 #   * syncs the release-pinned backend sources next to it,
-#   * pulls the matching image into an Apptainer SIF -- AAC6 has NO Docker, so
+#   * pulls the matching image into an Apptainer SIF -- where Docker is unavailable, so
 #     `primus-cli container` (docker-bound) is unusable here; batch jobs run the
 #     SIF under Apptainer and invoke `primus-cli direct` INSIDE it.
 #
@@ -29,7 +29,7 @@ LEAF_SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)/$
 # ─────────────────────────────────────────────────────────────────────
 
 # Variables controlling setup process
-ROCM_VERSION=10.1.0
+ROCM_VERSION=7.2.4
 BUILD_PRIMUS=0
 MODULE_PATH=/etc/lmod/modules/ROCmPlus-AI/primus
 AMDGPU_GFXMODEL_INPUT=""
@@ -308,7 +308,7 @@ else
 fi
 
 # ── Pull the training image into a shared Apptainer SIF (non-fatal) ───
-# AAC6 runs batch under Apptainer (no Docker), so this SIF is how the stack is
+# Where batch runs under Apptainer (no Docker), this SIF is how the stack is
 # actually executed. Skipped (with a notice) when apptainer is unavailable at
 # install time; an admin can stage it later with the printed command.
 PRIMUS_SIF="${SIF_DIR}/primus-${PRIMUS_IMAGE_TAG}.sif"
@@ -404,7 +404,7 @@ PRIMUS_BIND="${PRIMUS_PATH}"
 if [ -f "${PRIMUS_SIF}" ]; then
    SIF_MODULE_BLOCK=$(cat <<LUA
 
--- Training image staged as an Apptainer SIF (AAC6 has no Docker; run the
+-- Training image staged as an Apptainer SIF (no Docker; run the
 -- stack under Apptainer and call 'primus-cli direct' INSIDE the container).
 setenv("PRIMUS_SIF","${PRIMUS_SIF}")
 LUA
@@ -414,7 +414,7 @@ else
 fi
 
 # MI300A-APU-only lines: unified host+GPU memory, and Primus/Megatron expect a
-# FULL GPU (SPX), not AAC6's default CPX split.
+# FULL GPU (SPX), not a CPX-split partition.
 if [ "${IS_APU}" = "1" ]; then
    APU_MODULE_BLOCK=$(cat <<'LUA'
 
@@ -444,7 +444,7 @@ cat <<-EOF | ${PKG_SUDO_MOD} tee ${MODULE_PATH}/${PRIMUS_VERSION}.lua
 	help([[
 	Primus is container-first. This module provides the 'primus-cli' launcher and
 	the release-pinned backend sources; the training stack lives in the image.
-	On AAC6 (no Docker) run the stack under Apptainer. This module binds its
+	Without Docker, run the stack under Apptainer. This module binds its
 	install tree into the container (APPTAINER_BIND) and puts primus-cli on the
 	container PATH (APPTAINERENV_PREPEND_PATH); add --bind for your own data:
 
