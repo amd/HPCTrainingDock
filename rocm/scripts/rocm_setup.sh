@@ -1626,13 +1626,13 @@ if [[ "${CRAY_SYSTEM}" == 1 ]]; then
 cat <<-EOF | ${SUDO} tee ${MODULE_PATH}/${ROCM_VERSION}
 	#%Module
 	#
-	# amdclang component module (${ROCM_VERSION}) -- Tcl. Exposed via MODULEPATH
+	# amdclang component module (${AMDCLANG_VERSION}) -- Tcl. Exposed via MODULEPATH
 	# when the base rocm/${ROCM_VERSION} module is loaded.
 	# Built by: ${LEAF_SCRIPT_NAME}@${LEAF_SCRIPT_COMMIT:0:12} (${LEAF_SCRIPT_DIRTY})
 
 	conflict amdclang
 
-	module-whatis "AMDCLANG ${ROCM_VERSION} (AMD LLVM compiler drivers)"
+	module-whatis "AMDCLANG ${AMDCLANG_VERSION} (AMD LLVM compiler drivers)"
 
 	prereq rocm/${ROCM_VERSION}
 
@@ -1658,7 +1658,7 @@ else
 cat <<-EOF | ${SUDO} tee ${MODULE_PATH}/${AMDCLANG_VERSION}-${ROCM_VERSION}.lua
 	whatis("Name: AMDCLANG")
 	whatis("Built by: ${LEAF_SCRIPT_NAME}@${LEAF_SCRIPT_COMMIT:0:12} (${LEAF_SCRIPT_DIRTY})")
-	whatis("Version: ${ROCM_VERSION}")
+	whatis("Version: ${AMDCLANG_VERSION}")
 	whatis("Category: AMD")
 	whatis("AMDCLANG")
 
