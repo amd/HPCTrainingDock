@@ -2012,7 +2012,7 @@ else
 
    AMDGPU_GFXMODEL_STRING=`echo ${AMDGPU_GFXMODEL} | sed -e 's/;/_/g'`
    CACHE_FILES=/CacheFiles/${DISTRO}-${DISTRO_VERSION}-rocm-${ROCM_VERSION}-${AMDGPU_GFXMODEL_STRING}
-   if [ -f ${CACHE_FILES}/pytorch-v${PYTORCH_VERSION}${PYTORCH_INSTALL_SUFFIX}.tgz ]; then
+   if [ -f "${CACHE_FILES}/pytorch-v${PYTORCH_VERSION}${PYTORCH_INSTALL_SUFFIX}.tgz" ]; then
       echo ""
       echo "============================"
       echo " Installing Cached Pytorch v${PYTORCH_VERSION}"
@@ -2032,18 +2032,24 @@ else
 
    elif [ "${USE_WHEEL}" == "1" ]; then
 
-      # don't use sudo if user has write access to install path
-      if [ -d "$INSTALL_PATH" ]; then
-         # don't use sudo if user has write access to install path
-         if [ -w ${INSTALL_PATH} ]; then
-            SUDO=""
-         else
-            echo "WARNING: using an install path that requires sudo"
-         fi
+      # Don't use sudo if the user can create INSTALL_PATH themselves. The
+      # directory usually does NOT exist yet (it is a fresh versioned path),
+      # so `-w $INSTALL_PATH` alone is always false and the old code fell back
+      # to sudo even for a user-owned /work tree (prompting for a password the
+      # user may not have). Instead walk up to the nearest EXISTING ancestor
+      # and test writability there -- if we can write into it, mkdir -p will
+      # succeed without sudo.
+      _probe_dir="${INSTALL_PATH}"
+      while [ -n "${_probe_dir}" ] && [ "${_probe_dir}" != "/" ] && [ ! -d "${_probe_dir}" ]; do
+         _probe_dir=$(dirname "${_probe_dir}")
+      done
+      if [ -w "${_probe_dir}" ]; then
+         SUDO=""
+         echo "pytorch: ${_probe_dir} is writable -- creating ${INSTALL_PATH} without sudo"
       else
-         # if install path does not exist yet, the check on write access will fail
-         echo "WARNING: using sudo, make sure you have sudo privileges"
+         echo "WARNING: ${_probe_dir} is not writable; using sudo to create ${INSTALL_PATH} (make sure you have sudo privileges)"
       fi
+      unset _probe_dir
 
       ${SUDO} mkdir -p ${INSTALL_PATH}
       ${SUDO} mkdir -p ${TRANSFORMERS_PATH}
