@@ -1654,6 +1654,23 @@ TORCHVISION_PATH=$INSTALL_PATH/vision
 TORCHAUDIO_PATH=$INSTALL_PATH/audio
 DEEPSPEED_PATH=$INSTALL_PATH/deepspeed
 
+# ── Decide ONCE whether this install needs sudo ──────────────────────
+# Everything below keys off ${SUDO}: the --replace rm -rf, the EXIT-trap
+# cleanup, the mkdir of the install tree and the final chmod/chown. This
+# decision MUST happen here, before --replace and the trap run.
+# Only a tree the user cannot write (e.g. /opt) keeps sudo.
+_sudo_probe="$(dirname "${INSTALL_PATH}")"
+while [ -n "${_sudo_probe}" ] && [ "${_sudo_probe}" != "/" ] && [ ! -d "${_sudo_probe}" ]; do
+   _sudo_probe="$(dirname "${_sudo_probe}")"
+done
+if [ -w "${_sudo_probe}" ]; then
+   SUDO=""
+   echo "pytorch: ${_sudo_probe} is writable -- operating on ${INSTALL_PATH} without sudo"
+else
+   echo "pytorch: ${_sudo_probe} is not writable -- using sudo for ${INSTALL_PATH} (needs sudo privileges)"
+fi
+unset _sudo_probe
+
 # ── --replace + EXIT trap (see hypre_setup.sh for design) ────────────
 # All companion subdirs live under ${INSTALL_PATH}, so a single rm -rf
 # of the root cleans pytorch + aotriton + triton + vision + audio +
@@ -1779,14 +1796,14 @@ fi
 # the mktemp calls.
 _pytorch_on_exit() {
    local rc=$?
-   [ -n "${TRITON_BUILD_ROOT:-}" ]  && ${SUDO:-sudo} rm -rf "${TRITON_BUILD_ROOT}"
-   [ -n "${PYTORCH_BUILD_ROOT:-}" ] && ${SUDO:-sudo} rm -rf "${PYTORCH_BUILD_ROOT}"
+   [ -n "${TRITON_BUILD_ROOT:-}" ]  && ${SUDO} rm -rf "${TRITON_BUILD_ROOT}"
+   [ -n "${PYTORCH_BUILD_ROOT:-}" ] && ${SUDO} rm -rf "${PYTORCH_BUILD_ROOT}"
    # attempted-but-failed marker (inventory 'F' glyph): persistent sibling
    # of the install dir that survives the rm -rf below; cleared on success.
    _fail_marker="$(dirname "${INSTALL_PATH}")/pytorch.FAILED"
    if [ ${rc} -ne 0 ]; then
-      ${SUDO:-sudo} mkdir -p "$(dirname "${INSTALL_PATH}")" 2>/dev/null || true
-      ${SUDO:-sudo} tee "${_fail_marker}" >/dev/null 2>/dev/null <<MARKER_EOF || true
+      ${SUDO} mkdir -p "$(dirname "${INSTALL_PATH}")" 2>/dev/null || true
+      ${SUDO} tee "${_fail_marker}" >/dev/null 2>/dev/null <<MARKER_EOF || true
 FAILED package: pytorch
 ROCm SDK:        ${ROCM_PATH:-unknown}
 ROCm token:      ${ROCM_VERSION:-unknown}
@@ -1795,12 +1812,12 @@ Setup script:    pytorch_setup.sh (EXIT-trap fail marker)
 Reason:          build exited rc=${rc}; partial install wiped (see log_pytorch_*.txt).
 MARKER_EOF
    else
-      ${SUDO:-sudo} rm -f "${_fail_marker}"
+      ${SUDO} rm -f "${_fail_marker}"
    fi
    if [ ${rc} -ne 0 ] && [ "${KEEP_FAILED_INSTALLS}" != "1" ]; then
       echo "[pytorch fail-cleanup] rc=${rc}: removing partial install + modulefiles"
-      ${SUDO:-sudo} rm -rf "${INSTALL_PATH}"
-      ${SUDO:-sudo} rm -f  "${MODULE_PATH}/${PYTORCH_VERSION}${PYTORCH_INSTALL_SUFFIX}.lua" \
+      ${SUDO} rm -rf "${INSTALL_PATH}"
+      ${SUDO} rm -f  "${MODULE_PATH}/${PYTORCH_VERSION}${PYTORCH_INSTALL_SUFFIX}.lua" \
                            "${MODULE_PATH}/${PYTORCH_VERSION}${PYTORCH_INSTALL_SUFFIX}" \
                            "${MODULE_PATH}/${PYTORCH_VERSION}${PYTORCH_INSTALL_SUFFIX}_tunableop_enabled.lua" \
                            "${MODULE_PATH}/${PYTORCH_VERSION}${PYTORCH_INSTALL_SUFFIX}_tunableop_enabled"
@@ -2032,24 +2049,10 @@ else
 
    elif [ "${USE_WHEEL}" == "1" ]; then
 
-      # Don't use sudo if the user can create INSTALL_PATH themselves. The
-      # directory usually does NOT exist yet (it is a fresh versioned path),
-      # so `-w $INSTALL_PATH` alone is always false and the old code fell back
-      # to sudo even for a user-owned /work tree (prompting for a password the
-      # user may not have). Instead walk up to the nearest EXISTING ancestor
-      # and test writability there -- if we can write into it, mkdir -p will
-      # succeed without sudo.
-      _probe_dir="${INSTALL_PATH}"
-      while [ -n "${_probe_dir}" ] && [ "${_probe_dir}" != "/" ] && [ ! -d "${_probe_dir}" ]; do
-         _probe_dir=$(dirname "${_probe_dir}")
-      done
-      if [ -w "${_probe_dir}" ]; then
-         SUDO=""
-         echo "pytorch: ${_probe_dir} is writable -- creating ${INSTALL_PATH} without sudo"
-      else
-         echo "WARNING: ${_probe_dir} is not writable; using sudo to create ${INSTALL_PATH} (make sure you have sudo privileges)"
-      fi
-      unset _probe_dir
+      # SUDO was already decided once, early (search "Decide ONCE whether this
+      # install needs sudo"), from the writability of the dir that contains
+      # INSTALL_PATH -- so --replace, the EXIT trap and the mkdir below all
+      # agree. Nothing to re-probe here.
 
       ${SUDO} mkdir -p ${INSTALL_PATH}
       ${SUDO} mkdir -p ${TRANSFORMERS_PATH}
@@ -2498,18 +2501,9 @@ else
       echo "pytorch: OpenMP_omp_LIBRARY=${OpenMP_omp_LIBRARY}"
       echo "pytorch: LDFLAGS=${LDFLAGS}"
 
-      # don't use sudo if user has write access to install path
-      if [ -d "$INSTALL_PATH" ]; then
-         # don't use sudo if user has write access to install path
-         if [ -w ${INSTALL_PATH} ]; then
-            SUDO=""
-         else
-            echo "WARNING: using an install path that requires sudo"
-         fi
-      else
-         # if install path does not exist yet, the check on write access will fail
-         echo "WARNING: using sudo, make sure you have sudo privileges"
-      fi
+      # SUDO was already decided once, early (search "Decide ONCE whether this
+      # install needs sudo"), from the writability of the dir that contains
+      # INSTALL_PATH. Nothing to re-probe here.
 
       # PKG_SUDO: apt/dnf need root regardless of the install-path-derived
       # SUDO. The original `if [[ ${SUDO} != "" ]]` guard conflated
@@ -4559,15 +4553,15 @@ print('  torch.cuda.is_available() =', torch.cuda.is_available())
                echo "### pid=${_c1_pid} host=$(hostname) date=$(date -u +%FT%TZ) waited=${_c1_waited}s"
                echo "### partial stdout so far:"; sed 's/^/###   /' "${_c1_out}" 2>/dev/null
                echo "### ===== gdb: info sharedlibrary + thread apply all bt ====="
-               ${SUDO:-sudo} timeout 150 gdb -p ${_c1_pid} -batch -nx \
+               ${SUDO} timeout 150 gdb -p ${_c1_pid} -batch -nx \
                   -ex 'set pagination off' \
                   -ex 'info sharedlibrary' \
                   -ex 'thread apply all bt 60' 2>&1
                echo "### ===== /proc/${_c1_pid}/stack (kernel) ====="
-               ${SUDO:-sudo} cat /proc/${_c1_pid}/stack 2>/dev/null
+               ${SUDO} cat /proc/${_c1_pid}/stack 2>/dev/null
                echo "### ===== /proc/${_c1_pid}/wchan ====="; cat /proc/${_c1_pid}/wchan 2>/dev/null; echo
-            } 2>&1 | ${SUDO:-sudo} tee "${_c1_bt}" >/dev/null
-            ${SUDO:-sudo} chmod a+r "${_c1_bt}" 2>/dev/null || true
+            } 2>&1 | ${SUDO} tee "${_c1_bt}" >/dev/null
+            ${SUDO} chmod a+r "${_c1_bt}" 2>/dev/null || true
             _c1_captured=1
          fi
          sleep 2; _c1_waited=$((_c1_waited+2))
@@ -4610,7 +4604,7 @@ print('  torch.cuda.is_available() =', torch.cuda.is_available())
          # tree so it cannot be mistaken for a good install.
          if [ -d "${INSTALL_PATH}" ]; then
             _c1_keep="${INSTALL_PATH}.hang-debug.$(date +%Y%m%d_%H%M%S)"
-            if ${SUDO:-sudo} mv "${INSTALL_PATH}" "${_c1_keep}" 2>/dev/null; then
+            if ${SUDO} mv "${INSTALL_PATH}" "${_c1_keep}" 2>/dev/null; then
                echo "[pytorch C1 validation] preserved hung install at: ${_c1_keep}" >&2
             fi
          fi
