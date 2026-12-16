@@ -1423,11 +1423,9 @@ whlnext_newest_stable() {
    if [ -n "${stable}" ]; then echo "${stable}"; else echo "${all}" | sort -V | tail -1; fi
 }
 
-# torchvision is ABI-locked to torch by minor: torchvision 0.(M+15) is built
-# against torch 2.M (e.g. tv 0.28 <-> torch 2.13). Echo the newest *stable*
-# torchvision on whl-next that pairs with torch $1 (ROCm $2, CPython tag $3),
-# or empty if none is published. AMD's wheels declare only "Requires-Dist:
-# torch" (no version), so neither the index nor pip enforces this -- we must.
+# Newest stable torchvision pairing with torch $1 (ROCm $2, CPython tag $3), or
+# empty. torchvision 0.(M+15) is built against torch 2.M; AMD wheels do not
+# encode this (unconstrained "torch"), so we match it here.
 whlnext_vision_for_torch() {
    local tmin
    tmin=$(echo "$1" | cut -d. -f2)
@@ -1506,15 +1504,10 @@ if [ "${USE_WHEEL}" == "1" ] && [ "$(echo ${ROCM_VERSION} | cut -f1 -d.)" == "10
       whlnext_supported_matrix
       exit 1
    fi
-   # torch<->torchvision are ABI-locked by minor (torchvision 0.(M+15) is built
-   # against torch 2.M). AMD's whl-next wheels declare only "Requires-Dist:
-   # torch" with NO version bound, so neither the index nor pip catches a
-   # mismatch: installing e.g. torch 2.15.0 with the newest *stable* torchvision
-   # 0.28.0 (built for torch 2.13) yields a torchvision _C.so with undefined
-   # symbols against the loaded libtorch -- it fails to load and every op goes
-   # missing ("operator torchvision::nms does not exist"). So we couple them
-   # ourselves: default torch = the NEWEST torch that has a matching *stable*
-   # torchvision published, and a user-pinned torch must likewise have one.
+   # torchvision is ABI-locked to torch (0.(M+15) <-> torch 2.M), but AMD's
+   # wheels declare an unconstrained "torch" so only we can enforce it: default
+   # torch = newest with a matching stable torchvision; a pinned torch needs one
+   # too (else its _C.so loads against the wrong libtorch and every op vanishes).
    WHLNEXT_TORCH_DEFAULT=$(whlnext_newest_torch_with_vision "${ROCM_VERSION}" "${_pytag}")
    if [ -z "${WHLNEXT_TORCH_DEFAULT}" ]; then
       echo "ERROR: whl-next publishes no torch with a matching stable torchvision for ROCm ${ROCM_VERSION} + CPython 3.${PYTHON_VERSION##*.}." >&2
@@ -1558,11 +1551,8 @@ if [ "${USE_WHEEL}" == "1" ] && [ "$(echo ${ROCM_VERSION} | cut -f1 -d.)" == "10
    TORCHVISION_VERSION_USER_SET=1
    TORCHAUDIO_VERSION_USER_SET=1
    PYTORCH_VERSION_USER_SET=1
-   # Per-gfx device-code wheels. amd-torch-device-<gfx> pulls torch +
-   # rocm-sdk-device-<gfx> (the gfx kernels) + the matching triton;
-   # amd-torchvision-device-<gfx> does the same for vision. These specs are
-   # appended to the torch / torchvision install commands below so pip
-   # resolves each target in a single pass.
+   # Per-gfx device wheels: gfx kernels (+ rocm-sdk-device, matching triton)
+   # pinned to this torch / torchvision; appended to the install command below.
    WHLNEXT_TORCH_DEVICE="amd-torch-device-${AMDGPU_GFXMODEL}==${PYTORCH_VERSION}+rocm${ROCM_VERSION}"
    WHLNEXT_VISION_DEVICE="amd-torchvision-device-${AMDGPU_GFXMODEL}==${TORCHVISION_VERSION}+rocm${ROCM_VERSION}"
    echo "[whl-next] resolved: torch=${PYTORCH_VERSION} vision=${TORCHVISION_VERSION} audio=${TORCHAUDIO_VERSION} device=${AMDGPU_GFXMODEL} (triton bundled by torch) | ROCm ${ROCM_VERSION}, py3.${PYTHON_VERSION##*.}"
@@ -2166,21 +2156,32 @@ else
             ;;
       esac
 
-      pip3 install torch==${PYTORCH_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHLNEXT_TORCH_DEVICE} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${PYTORCH_PATH}
+      # whl-next: torch + torchvision + torchaudio + their device wheels in one
+      # pip pass into one --target -> a single torch (torchvision's _C.so needs
+      # the exact torch it was built against) and the rocm-sdk payload fetched
+      # once, not per package. The ROCm-7.1x path keeps its per-target installs.
+      if [ "${WHLNEXT}" == "1" ]; then
+         pip3 install \
+            torch==${PYTORCH_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHLNEXT_TORCH_DEVICE} \
+            torchvision==${TORCHVISION_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHLNEXT_VISION_DEVICE} \
+            torchaudio==${TORCHAUDIO_VERSION}${WHEEL_TORCH_LOCAL_VER} \
+            ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${PYTORCH_PATH}
+         export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
+      else
+         pip3 install torch==${PYTORCH_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHLNEXT_TORCH_DEVICE} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${PYTORCH_PATH}
 
-      export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
+         export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
 
-      # Installing Torchaudio
+         # Installing Torchaudio
+         pip3 install torchaudio==${TORCHAUDIO_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${TORCHAUDIO_PATH} --no-build-isolation
 
-      pip3 install torchaudio==${TORCHAUDIO_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${TORCHAUDIO_PATH} --no-build-isolation
+         export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
 
-      export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
+         # Installing Torchvision
+         pip3 install torchvision==${TORCHVISION_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHLNEXT_VISION_DEVICE} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${TORCHVISION_PATH} --no-build-isolation
 
-      # Installing Torchvision
-
-      pip3 install torchvision==${TORCHVISION_VERSION}${WHEEL_TORCH_LOCAL_VER} ${WHLNEXT_VISION_DEVICE} ${WHEEL_PIP_INDEX_OPT} --no-cache-dir --target=${TORCHVISION_PATH} --no-build-isolation
-
-      export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
+         export PYTHONPATH=$PYTORCH_PATH:$PYTHONPATH
+      fi
 
       # Installing Transformers
 
