@@ -1392,8 +1392,9 @@ resolve_pytorch_stack_versions
 # PYTORCH_VERSION HERE -- before INSTALL_PATH / *_PATH are built from it below --
 # by probing the LIVE index for the build python's CPython tag (so the set of
 # usable versions, and the implicit python floor, is always current rather than
-# a stale hardcoded table), then pick the newest-stable torchvision/torchaudio
-# companions for the same cell. The default is the newest stable torch for the
+# a stale hardcoded table), then pin the torchvision that ABI-matches the
+# chosen torch (0.(minor+15)) plus the newest-stable torchaudio. The default is
+# the newest stable torch that HAS a matching stable torchvision for the
 # ROCm version + build python. whlnext_supported_matrix prints the full live
 # support grid on every rejection so the user never has to browse the index by
 # hand.
@@ -1420,6 +1421,31 @@ whlnext_newest_stable() {
    all=$(whlnext_list_versions "$1" "$2" "$3")
    stable=$(echo "${all}" | grep -vE '[0-9](a|b|rc)[0-9]*$' | sort -V | tail -1)
    if [ -n "${stable}" ]; then echo "${stable}"; else echo "${all}" | sort -V | tail -1; fi
+}
+
+# torchvision is ABI-locked to torch by minor: torchvision 0.(M+15) is built
+# against torch 2.M (e.g. tv 0.28 <-> torch 2.13). Echo the newest *stable*
+# torchvision on whl-next that pairs with torch $1 (ROCm $2, CPython tag $3),
+# or empty if none is published. AMD's wheels declare only "Requires-Dist:
+# torch" (no version), so neither the index nor pip enforces this -- we must.
+whlnext_vision_for_torch() {
+   local tmin
+   tmin=$(echo "$1" | cut -d. -f2)
+   whlnext_list_versions torchvision "$2" "$3" \
+      | grep -vE '[0-9](a|b|rc)[0-9]*$' \
+      | grep -E "^0\.$((tmin + 15))\." \
+      | sort -V | tail -1
+}
+
+# Newest *stable* torch on whl-next (ROCm $1, CPython tag $2) that HAS a
+# matching stable torchvision (per whlnext_vision_for_torch). Empty if none.
+whlnext_newest_torch_with_vision() {
+   local v tv
+   for v in $(whlnext_list_versions torch "$1" "$2" | grep -vE '[0-9](a|b|rc)[0-9]*$' | sort -rV); do
+      tv=$(whlnext_vision_for_torch "${v}" "$1" "$2")
+      [ -n "${tv}" ] && { echo "${v}"; return 0; }
+   done
+   return 1
 }
 
 # Print the LIVE support grid (published torch versions x CPython tags) for
@@ -1480,10 +1506,24 @@ if [ "${USE_WHEEL}" == "1" ] && [ "$(echo ${ROCM_VERSION} | cut -f1 -d.)" == "10
       whlnext_supported_matrix
       exit 1
    fi
-   WHLNEXT_TORCH_DEFAULT=$(whlnext_newest_stable torch "${ROCM_VERSION}" "${_pytag}")
+   # torch<->torchvision are ABI-locked by minor (torchvision 0.(M+15) is built
+   # against torch 2.M). AMD's whl-next wheels declare only "Requires-Dist:
+   # torch" with NO version bound, so neither the index nor pip catches a
+   # mismatch: installing e.g. torch 2.15.0 with the newest *stable* torchvision
+   # 0.28.0 (built for torch 2.13) yields a torchvision _C.so with undefined
+   # symbols against the loaded libtorch -- it fails to load and every op goes
+   # missing ("operator torchvision::nms does not exist"). So we couple them
+   # ourselves: default torch = the NEWEST torch that has a matching *stable*
+   # torchvision published, and a user-pinned torch must likewise have one.
+   WHLNEXT_TORCH_DEFAULT=$(whlnext_newest_torch_with_vision "${ROCM_VERSION}" "${_pytag}")
+   if [ -z "${WHLNEXT_TORCH_DEFAULT}" ]; then
+      echo "ERROR: whl-next publishes no torch with a matching stable torchvision for ROCm ${ROCM_VERSION} + CPython 3.${PYTHON_VERSION##*.}." >&2
+      whlnext_supported_matrix
+      exit 1
+   fi
    if [ "${PYTORCH_VERSION_USER_SET}" != "1" ]; then
       PYTORCH_VERSION="${WHLNEXT_TORCH_DEFAULT}"
-      echo "[whl-next] --pytorch-version not set; defaulting to newest for ROCm ${ROCM_VERSION} / py3.${PYTHON_VERSION##*.}: ${PYTORCH_VERSION}"
+      echo "[whl-next] --pytorch-version not set; defaulting to newest torch with a matching stable torchvision for ROCm ${ROCM_VERSION} / py3.${PYTHON_VERSION##*.}: ${PYTORCH_VERSION}"
    fi
    case " ${WHLNEXT_TORCH_AVAIL} " in
       *" ${PYTORCH_VERSION} "*) ;;
@@ -1495,16 +1535,23 @@ if [ "${USE_WHEEL}" == "1" ] && [ "$(echo ${ROCM_VERSION} | cut -f1 -d.)" == "10
          exit 1
          ;;
    esac
-   # torchvision / torchaudio companions: newest published for this ROCm +
-   # python. On whl-next these couple loosely to torch (one vision/audio wheel
-   # serves a range of torch minors), so the newest pairs with the default
-   # newest torch, consistent with how the 7.1x wheel path pins companions
-   # independently. They get the +rocm<ver> tag appended downstream.
-   TORCHVISION_VERSION=$(whlnext_newest_stable torchvision "${ROCM_VERSION}" "${_pytag}")
+   # torchvision MUST ABI-match the chosen torch (see above); pin the 0.(M+15)
+   # stable wheel. torchaudio on whl-next is published only as a single
+   # 2.11.0.x line regardless of torch and declares no torch dependency, so
+   # there is nothing to pair -- take the newest stable. All get the
+   # +rocm<ver> tag appended downstream.
+   TORCHVISION_VERSION=$(whlnext_vision_for_torch "${PYTORCH_VERSION}" "${ROCM_VERSION}" "${_pytag}")
+   if [ -z "${TORCHVISION_VERSION}" ]; then
+      _tmin=$(echo "${PYTORCH_VERSION}" | cut -d. -f2)
+      echo "ERROR: torch ${PYTORCH_VERSION} needs torchvision 0.$((_tmin + 15)).x, which whl-next does not publish as a stable wheel for ROCm ${ROCM_VERSION} + CPython 3.${PYTHON_VERSION##*.}." >&2
+      echo "       Published torchvision: $(whlnext_list_versions torchvision "${ROCM_VERSION}" "${_pytag}" | tr '\n' ' ')" >&2
+      echo "       Pick a torch whose 0.(minor+15) torchvision exists (e.g. ${WHLNEXT_TORCH_DEFAULT}), or omit --pytorch-version." >&2
+      whlnext_supported_matrix
+      exit 1
+   fi
    TORCHAUDIO_VERSION=$(whlnext_newest_stable torchaudio "${ROCM_VERSION}" "${_pytag}")
-   if [ -z "${TORCHVISION_VERSION}" ] || [ -z "${TORCHAUDIO_VERSION}" ]; then
-      echo "ERROR: whl-next is missing a torchvision/torchaudio wheel for ROCm ${ROCM_VERSION} + CPython 3.${PYTHON_VERSION##*.}." >&2
-      echo "       resolved torchvision='${TORCHVISION_VERSION}' torchaudio='${TORCHAUDIO_VERSION}'." >&2
+   if [ -z "${TORCHAUDIO_VERSION}" ]; then
+      echo "ERROR: whl-next is missing a torchaudio wheel for ROCm ${ROCM_VERSION} + CPython 3.${PYTHON_VERSION##*.}." >&2
       whlnext_supported_matrix
       exit 1
    fi
