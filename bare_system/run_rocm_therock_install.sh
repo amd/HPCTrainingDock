@@ -852,9 +852,25 @@ unset _cxx _d
 if [ -n "${GCC_INSTALL_DIR}" ]; then
    echo "[therock] host GCC install dir for hipcc: ${GCC_INSTALL_DIR} (g++ $(g++ -dumpversion 2>/dev/null), $(g++ -dumpmachine 2>/dev/null))"
    HIPCC_TCL_LINES="setenv HIPCC_COMPILE_FLAGS_APPEND \"--gcc-install-dir=${GCC_INSTALL_DIR}\"
-setenv HIPCC_LINK_FLAGS_APPEND    \"--gcc-install-dir=${GCC_INSTALL_DIR}\""
+setenv HIPCC_LINK_FLAGS_APPEND    \"--gcc-install-dir=${GCC_INSTALL_DIR}\"
+# amdflang reads neither HIPCC_*_FLAGS_APPEND nor CCC_OVERRIDE_OPTIONS (the
+# flang driver ignores the latter entirely), so the only way to reach it from
+# a modulefile is the library search path. Needed because the flang driver
+# emits -lquadmath on its own, and clang selects the HIGHEST-numbered GCC it
+# finds, which on a host carrying a C/C++-only gcc-toolset is one with no
+# libquadmath.so. LIBRARY_PATH is appended AFTER the driver's own -L entries,
+# so it can only resolve what nothing earlier provides.
+prepend-path LIBRARY_PATH         ${GCC_INSTALL_DIR}"
    HIPCC_LUA_LINES="setenv(\"HIPCC_COMPILE_FLAGS_APPEND\", \"--gcc-install-dir=${GCC_INSTALL_DIR}\")
-setenv(\"HIPCC_LINK_FLAGS_APPEND\",    \"--gcc-install-dir=${GCC_INSTALL_DIR}\")"
+setenv(\"HIPCC_LINK_FLAGS_APPEND\",    \"--gcc-install-dir=${GCC_INSTALL_DIR}\")
+-- amdflang reads neither HIPCC_*_FLAGS_APPEND nor CCC_OVERRIDE_OPTIONS (the
+-- flang driver ignores the latter entirely), so the only way to reach it from
+-- a modulefile is the library search path. Needed because the flang driver
+-- emits -lquadmath on its own, and clang selects the HIGHEST-numbered GCC it
+-- finds, which on a host carrying a C/C++-only gcc-toolset is one with no
+-- libquadmath.so. LIBRARY_PATH is appended AFTER the driver's own -L entries,
+-- so it can only resolve what nothing earlier provides.
+prepend_path(\"LIBRARY_PATH\", \"${GCC_INSTALL_DIR}\")"
 else
    echo "[therock] WARNING: no working host g++/GCC install dir found (g++ missing or libstdc++-devel absent);" >&2
    echo "[therock]          HIPCC_*_FLAGS_APPEND will NOT be pinned -- HIP C++ builds may pick the wrong libc++." >&2
@@ -891,6 +907,14 @@ prepend-path LD_LIBRARY_PATH    \$base/lib
 # on every SDK that ships sysdeps and is a no-op on those that don't.
 if {[file isdirectory \$base/lib/rocm_sysdeps/lib]} {
     prepend-path LD_LIBRARY_PATH \$base/lib/rocm_sysdeps/lib
+}
+# The OpenCL ICD (libamdocl64.so) ships under lib/opencl, not lib/. The vendor
+# files in /etc/OpenCL/vendors name it with no path, so without this every
+# dlopen fails and the ICD loader prints "dlerror: libamdocl64.so: cannot open
+# shared object file" once per .icd at MPI startup, where hwloc's OpenCL plugin
+# pulls the loader in. Guarded so it is a no-op on SDKs shipping no OpenCL.
+if {[file isdirectory \$base/lib/opencl]} {
+    prepend-path LD_LIBRARY_PATH \$base/lib/opencl
 }
 prepend-path C_INCLUDE_PATH     \$base/include
 prepend-path CPLUS_INCLUDE_PATH \$base/include
@@ -932,6 +956,14 @@ prepend_path("LD_LIBRARY_PATH",    pathJoin(base, "lib"))
 -- on every SDK that ships sysdeps and is a no-op on those that don't.
 if isDir(pathJoin(base, "lib/rocm_sysdeps/lib")) then
   prepend_path("LD_LIBRARY_PATH", pathJoin(base, "lib/rocm_sysdeps/lib"))
+end
+-- The OpenCL ICD (libamdocl64.so) ships under lib/opencl, not lib/. The vendor
+-- files in /etc/OpenCL/vendors name it with no path, so without this every
+-- dlopen fails and the ICD loader prints "dlerror: libamdocl64.so: cannot open
+-- shared object file" once per .icd at MPI startup, where hwloc's OpenCL plugin
+-- pulls the loader in. Guarded so it is a no-op on SDKs shipping no OpenCL.
+if isDir(pathJoin(base, "lib/opencl")) then
+  prepend_path("LD_LIBRARY_PATH", pathJoin(base, "lib/opencl"))
 end
 prepend_path("C_INCLUDE_PATH",     pathJoin(base, "include"))
 prepend_path("CPLUS_INCLUDE_PATH", pathJoin(base, "include"))

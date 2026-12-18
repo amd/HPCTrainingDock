@@ -1535,6 +1535,13 @@ cat <<-EOF | ${SUDO} tee ${MODULE_PATH}/${ROCM_VERSION}.lua
 	setenv("HSA_NO_SCRATCH_RECLAIM","1")
 	setenv("HIPCC_COMPILE_FLAGS_APPEND","--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/${GCC_BASE_VERSION}")
 	setenv("HIPCC_LINK_FLAGS_APPEND","--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/${GCC_BASE_VERSION}")
+	-- amdflang reads neither HIPCC_*_FLAGS_APPEND nor CCC_OVERRIDE_OPTIONS, so the
+	-- library search path is the only way to reach it from a modulefile. The flang
+	-- driver emits -lquadmath itself, and clang selects the HIGHEST-numbered GCC it
+	-- finds, which on a host whose newest GCC lacks libquadmath.so leaves that -l
+	-- unresolvable. LIBRARY_PATH is appended AFTER the driver's own -L entries, so
+	-- it can only resolve what nothing earlier provides.
+	prepend_path("LIBRARY_PATH","/usr/lib/gcc/x86_64-linux-gnu/${GCC_BASE_VERSION}")
 	-- NOTE: CCC_OVERRIDE_OPTIONS is intentionally NOT set here. It pins the
 	-- gcc-install-dir for DIRECT amdclang calls (which HIPCC_*_FLAGS_APPEND
 	-- miss, e.g. UCC's ec/rocm HIP kernels), but clang UNCONDITIONALLY echoes
