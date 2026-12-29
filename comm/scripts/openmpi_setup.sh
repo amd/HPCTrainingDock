@@ -178,6 +178,11 @@ USE_CACHE_BUILD=1
 #   MI300A-hardware gate.
 UCX_ROCM_PATCH=auto
 UCX_CMA_WORKAROUND=0
+# Whether a UCX configured without IB/RoCE transports is fatal. Default 0 warns,
+# because this script also builds on sites with no RDMA hardware at all. Set to 1
+# on a cluster whose MPI fabric is RoCE/IB, where a TCP-only UCX is a silent
+# regression rather than an acceptable configuration.
+UCX_REQUIRE_VERBS=0
 UCX_VERSION=1.22.0
 UCX_MD5CHECKSUM=e75a50842b5bbc55048762882b490db7
 UCC_VERSION=1.9.0
@@ -282,6 +287,7 @@ usage()
     echo "  --ucx-md5checksum [ CHECKSUM ] default for default version, blank or \"skip\" for no check"
     echo "  --ucx-rocm-patch [ auto|0|1 ] apply PR openucx/ucx#11887 (ROCm bistro memory-hook fix) to the UCX build; auto=apply on ROCm>=10.1/AFAR>=24 with UCX 1.19.1, default $UCX_ROCM_PATCH"
     echo "  --ucx-cma-workaround [ 0|1|auto ] old UCX_TLS=^cma env workaround (superseded by --ucx-rocm-patch); auto=ROCm>=10.1/AFAR>=24 on MI300A, default $UCX_CMA_WORKAROUND"
+    echo "  --ucx-require-verbs [ 0|1 ] treat a UCX configured without IB/RoCE transports as fatal instead of a warning, default $UCX_REQUIRE_VERBS"
     echo "  --xpmem-path default ${INSTALL_PATH}/xpmem-${XPMEM_VERSION}"
     echo "  --xpmem-version [VERSION] default $XPMEM_VERSION"
     echo "  --amdgpu-gfxmodel [ AMDGPU-GFXMODEL ] default autodetected"
@@ -452,6 +458,11 @@ do
       "--ucx-cma-workaround")
           shift
           UCX_CMA_WORKAROUND=${1}
+          reset-last
+          ;;
+      "--ucx-require-verbs")
+          shift
+          UCX_REQUIRE_VERBS=${1}
           reset-last
           ;;
       "--ucx-md5checksum")
@@ -752,18 +763,20 @@ if [ "${CAN_SUDO}" != "1" ]; then
    if [ "${DISTRO}" = "ubuntu" ]; then
       echo "          If the build fails for a missing dependency, ask an administrator for:"
       echo "            sudo apt-get install -y libpmix-dev libhwloc-dev libevent-dev \\"
-      echo "                 libfuse3-dev librdmacm-dev libtcmalloc-minimal4 doxygen"
+      echo "                 libfuse3-dev libibverbs-dev librdmacm-dev libtcmalloc-minimal4 doxygen"
    else
       echo "          If the build fails for a missing dependency, ask an administrator for:"
       echo "            sudo yum install -y pmix hwloc"
    fi
    echo ""
 elif [ "${DISTRO}" = "ubuntu" ]; then
-   echo "Install of libpmix-dev libhwloc-dev libevent-dev libfuse3-dev librdmacm-dev libtcmalloc-minimal4 doxygen packages"
+   echo "Install of libpmix-dev libhwloc-dev libevent-dev libfuse3-dev libibverbs-dev librdmacm-dev libtcmalloc-minimal4 doxygen packages"
    if [[ "${DRY_RUN}" == "0" ]]; then
       # these are for openmpi :  libpmix-dev  libhwloc-dev  libevent-dev
+      # libibverbs-dev is what UCX's --with-verbs needs. librdmacm-dev already
+      # depends on it, so this is named for visibility, not to fix a gap.
       ensure_os_packages libpmix-dev libhwloc-dev libevent-dev \
-         libfuse3-dev librdmacm-dev libtcmalloc-minimal4 doxygen
+         libfuse3-dev libibverbs-dev librdmacm-dev libtcmalloc-minimal4 doxygen
       # Kernel headers are an XPMEM prerequisite only; skip the lookup when
       # XPMEM was already dropped (--build-xpmem 0, or auto resolving to 0).
       if [ "${IS_DOCKER}" != "1" ] && [ "${BUILD_XPMEM}" == "1" ]; then
@@ -1965,11 +1978,22 @@ else
 # does not ship bindings/go/src, so the generated Makefile cds into a directory
 # that does not exist and the build dies at "go.mod file not found" AFTER UCX
 # itself has compiled. Nothing in an MPI stack needs the GO bindings.
+#
+# --with-verbs: documents the RoCE dependency at the configure line; it does not
+# change the build. src/uct/ib/configure.m4 already defaults with_verbs=/usr and
+# resolves bare --with-verbs to that same /usr, and a missing libibverbs-dev is
+# only AC_MSG_WARN + with_ib=no, so configure exits 0 either way. The IB
+# transports matter on the SMC MI300A nodes (five Broadcom bnxt_re ports,
+# 400 GbE RoCE, the cluster's only high-performance MPI fabric) and their loss
+# is invisible at build time, because the SH5 build hosts have no RDMA hardware
+# to exercise them. Catching that needs a post-configure check on HAVE_IB in
+# config.h, not this flag.
 if [ "${BUILD_XPMEM}" == "1" ]; then
       UCX_CONFIGURE_COMMAND="../contrib/configure-release \
          --prefix=${UCX_PATH} \
          --with-rocm=${ROCM_PATH} \
          --with-xpmem=${XPMEM_PATH} \
+         --with-verbs \
          --without-cuda \
          --enable-mt \
          --enable-optimizations \
@@ -1983,6 +2007,7 @@ else
       UCX_CONFIGURE_COMMAND="../contrib/configure-release \
          --prefix=${UCX_PATH} \
          --with-rocm=${ROCM_PATH} \
+         --with-verbs \
          --without-cuda \
          --enable-mt \
          --enable-optimizations \
@@ -2000,6 +2025,29 @@ fi
       echo ""
 
       ${UCX_CONFIGURE_COMMAND}
+
+      # Did the IB/RoCE transports actually survive configure? UCX treats a
+      # missing libibverbs-dev as AC_MSG_WARN + with_ib=no and still exits 0
+      # (src/uct/ib/configure.m4), so the loss is silent, and it cannot be
+      # noticed on a build host that has no RDMA hardware to exercise -- which
+      # is exactly the case when building on the SH5 nodes for the SMC MI300A
+      # RoCE fabric. HAVE_IB is the AC_DEFINE that gates rc_verbs/ud_verbs.
+      if [[ "${DRY_RUN}" == "0" ]] && [ -f config.h ] && \
+         ! grep -q "^#define HAVE_IB 1" config.h; then
+         echo ""
+         echo "=================================================================="
+         echo "[openmpi] WARNING: UCX configured WITHOUT IB/RoCE transports on"
+         echo "                   $(hostname) (HAVE_IB absent from config.h)."
+         echo "                   There will be no rc_verbs/ud_verbs, so MPI"
+         echo "                   falls back to TCP between nodes."
+         echo "                   Usual cause: libibverbs-dev is not installed."
+         echo "=================================================================="
+         echo ""
+         if [ "${UCX_REQUIRE_VERBS}" == "1" ]; then
+            echo "[openmpi] --ucx-require-verbs=1 set; treating this as fatal."
+            exit 1
+         fi
+      fi
 
       # S7.A: scale parallel build to all allocated cores instead of a
       # hardcoded 16 on a 48-core compute node. Audited as S7.A in
