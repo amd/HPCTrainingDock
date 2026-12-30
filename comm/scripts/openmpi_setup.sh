@@ -176,8 +176,13 @@ USE_CACHE_BUILD=1
 #   transport -> xpmem). Superseded by the patch, so OFF by default; kept as a
 #   fallback / A-vs-B knob. 0 = off (default); 1 = force on; auto = version +
 #   MI300A-hardware gate.
+# --ucx-proto-workaround: bake UCX_PROTO_ENABLE=n (UCX "protocols v1") for the
+#   separate MI300A rendezvous stall, which is NOT the CMA/memtype bug and is not
+#   fixed by the patch. auto (default) = MI300A hardware with UCX < 1.23.0 (any
+#   ROCm version); 1 = force on; 0 = never.
 UCX_ROCM_PATCH=auto
 UCX_CMA_WORKAROUND=0
+UCX_PROTO_WORKAROUND=auto
 # Whether a UCX configured without IB/RoCE transports is fatal. Default 0 warns,
 # because this script also builds on sites with no RDMA hardware at all. Set to 1
 # on a cluster whose MPI fabric is RoCE/IB, where a TCP-only UCX is a silent
@@ -287,6 +292,7 @@ usage()
     echo "  --ucx-md5checksum [ CHECKSUM ] default for default version, blank or \"skip\" for no check"
     echo "  --ucx-rocm-patch [ auto|0|1 ] apply PR openucx/ucx#11887 (ROCm bistro memory-hook fix) to the UCX build; auto=apply on ROCm>=10.1/AFAR>=24 with UCX 1.19.1, default $UCX_ROCM_PATCH"
     echo "  --ucx-cma-workaround [ 0|1|auto ] old UCX_TLS=^cma env workaround (superseded by --ucx-rocm-patch); auto=ROCm>=10.1/AFAR>=24 on MI300A, default $UCX_CMA_WORKAROUND"
+    echo "  --ucx-proto-workaround [ 0|1|auto ] bake UCX_PROTO_ENABLE=n for the MI300A rendezvous stall; auto=MI300A hardware with UCX<1.23.0, default $UCX_PROTO_WORKAROUND"
     echo "  --ucx-require-verbs [ 0|1 ] treat a UCX configured without IB/RoCE transports as fatal instead of a warning, default $UCX_REQUIRE_VERBS"
     echo "  --xpmem-path default ${INSTALL_PATH}/xpmem-${XPMEM_VERSION}"
     echo "  --xpmem-version [VERSION] default $XPMEM_VERSION"
@@ -458,6 +464,11 @@ do
       "--ucx-cma-workaround")
           shift
           UCX_CMA_WORKAROUND=${1}
+          reset-last
+          ;;
+      "--ucx-proto-workaround")
+          shift
+          UCX_PROTO_WORKAROUND=${1}
           reset-last
           ;;
       "--ucx-require-verbs")
@@ -997,6 +1008,20 @@ trap _openmpi_on_exit EXIT
 #       gated on VERSION *and* MI300A hardware so it never needlessly fires on a
 #       discrete MI300X.
 #
+#   (C) UCX_PROTO_ENABLE=n ENV WORKAROUND  [--ucx-proto-workaround, default auto]
+#       A SEPARATE defect with the same blast radius: on MI300A, an 8 KB device
+#       buffer Isend/Irecv exchange in UCX's "protocols v2" rendezvous path stalls
+#       ~88 ms, against 0.075 ms once protocols v1 is selected (measured on
+#       smc300a SPX, ROCm 10.1 nightly, UCX 1.19.1). It is NOT the memtype/CMA bug:
+#       neither (A), UCX_MEMTYPE_CACHE=n nor UCX_TLS=^cma changes it, and it
+#       reproduces on ROCm 7.2.4, which is the known-good baseline for (A). So its
+#       auto mode carries no ROCm condition, only MI300A hardware AND UCX < 1.23.0:
+#       1.23.0 fixes the stall and makes v2 the faster path again (0.027 ms vs
+#       0.091 ms per 8 KB device exchange, MI300A/ROCm 10.1), so forcing v1 there
+#       would be a ~3x pessimization. The cost on affected versions is real but
+#       small off the APU (MI250 small-message traffic is ~15-25% slower under v1),
+#       which is why the hardware half of the gate is the APU and not every GPU.
+#
 # "Affected version" = SDK numeric major.minor >= 10.1 (regular releases +
 # datestamped nightlies like 10.1.0a20260811; NOT 10.0.x / 7.2.x) OR the AFAR
 # flang-release tag >= 24 (afar-24.x is the first ROCm-10-era AFAR drop; the
@@ -1049,38 +1074,69 @@ case "${UCX_ROCM_PATCH}" in
       ;;
 esac
 
-# (3) Old UCX_TLS=^cma workaround decision. auto mode additionally requires
-# MI300A (APU) hardware -- disambiguate from discrete MI300X via PCI id 0x74a0.
-# rocminfo is only a fallback (needs a runnable ROCm and can die on glibc skew),
-# so read /sys directly first.
+# (3) Is this MI300A (APU) hardware? Both env workarounds below gate on it, so
+# probe once. Disambiguate from the gfx942-sharing discrete MI300X via PCI id
+# 0x74a0. rocminfo is only a fallback (needs a runnable ROCm and can die on glibc
+# skew), so read /sys directly first.
+_ucx_is_mi300a=0
+for _ucx_pci_dev in /sys/bus/pci/devices/*/device; do
+   [ -r "${_ucx_pci_dev}" ] || continue
+   if grep -qi '0x74a0' "${_ucx_pci_dev}" 2>/dev/null; then
+      _ucx_is_mi300a=1
+      break
+   fi
+done
+unset _ucx_pci_dev
+if [ "${_ucx_is_mi300a}" -eq 0 ] && rocminfo 2>/dev/null | grep -qi 'MI300A'; then
+   _ucx_is_mi300a=1
+fi
+
+# (4) Old UCX_TLS=^cma workaround decision: version AND MI300A hardware.
 APPLY_UCX_CMA_WORKAROUND=0
 case "${UCX_CMA_WORKAROUND}" in
    1) APPLY_UCX_CMA_WORKAROUND=1 ;;
    0) APPLY_UCX_CMA_WORKAROUND=0 ;;
    *) # auto
-      if [ "${_ucx_cma_version_hit}" -eq 1 ]; then
-         _ucx_cma_is_mi300a=0
-         for _ucx_cma_dev in /sys/bus/pci/devices/*/device; do
-            [ -r "${_ucx_cma_dev}" ] || continue
-            if grep -qi '0x74a0' "${_ucx_cma_dev}" 2>/dev/null; then
-               _ucx_cma_is_mi300a=1
-               break
-            fi
-         done
-         unset _ucx_cma_dev
-         if [ "${_ucx_cma_is_mi300a}" -eq 0 ] && rocminfo 2>/dev/null | grep -qi 'MI300A'; then
-            _ucx_cma_is_mi300a=1
-         fi
-         [ "${_ucx_cma_is_mi300a}" -eq 1 ] && APPLY_UCX_CMA_WORKAROUND=1
-         unset _ucx_cma_is_mi300a
+      if [ "${_ucx_cma_version_hit}" -eq 1 ] && [ "${_ucx_is_mi300a}" -eq 1 ]; then
+         APPLY_UCX_CMA_WORKAROUND=1
       fi
       ;;
 esac
-unset _ucx_cma_version_hit
-echo "openmpi: UCX MI300A CMA mitigations -> patch(openucx#11887)=${APPLY_UCX_ROCM_PATCH}" \
+
+# (5) UCX_PROTO_ENABLE=n decision. Gated on MI300A hardware AND UCX < 1.23.0.
+# The stall is ROCm-version-independent (measured on 7.2.4 through 10.2), so
+# there is no ROCm condition -- but it IS fixed in UCX 1.23.0, where protocols v2
+# is the faster path again (0.027 ms vs 0.091 ms per 8 KB device exchange on
+# MI300A/ROCm 10.1), so forcing v1 there would be a ~3x pessimization.
+_ucx_proto_affected=1
+if [[ "${UCX_VERSION}" =~ ^([0-9]+)\.([0-9]+) ]]; then
+   _ucx_pv_major="${BASH_REMATCH[1]}"
+   _ucx_pv_minor="${BASH_REMATCH[2]}"
+   if [ "${_ucx_pv_major}" -gt 1 ] ||
+      { [ "${_ucx_pv_major}" -eq 1 ] && [ "${_ucx_pv_minor}" -ge 23 ]; }; then
+      _ucx_proto_affected=0
+   fi
+   unset _ucx_pv_major _ucx_pv_minor
+fi
+APPLY_UCX_PROTO_WORKAROUND=0
+case "${UCX_PROTO_WORKAROUND}" in
+   1) APPLY_UCX_PROTO_WORKAROUND=1 ;;
+   0) APPLY_UCX_PROTO_WORKAROUND=0 ;;
+   *) # auto. An `if` rather than `[ … ] && …`: the latter would make the case
+      # arm exit non-zero when the test fails, which set -e treats as fatal.
+      if [ "${_ucx_is_mi300a}" -eq 1 ] && [ "${_ucx_proto_affected}" -eq 1 ]; then
+         APPLY_UCX_PROTO_WORKAROUND=1
+      fi
+      ;;
+esac
+
+unset _ucx_cma_version_hit _ucx_is_mi300a _ucx_proto_affected
+echo "openmpi: UCX MI300A mitigations -> patch(openucx#11887)=${APPLY_UCX_ROCM_PATCH}" \
      "cma-workaround=${APPLY_UCX_CMA_WORKAROUND}" \
+     "proto-workaround=${APPLY_UCX_PROTO_WORKAROUND}" \
      "(ROCM_VERSION=${ROCM_VERSION}, UCX=${UCX_VERSION}, module=${ROCM_MODULE_NAME:-?}," \
-     "flags: --ucx-rocm-patch=${UCX_ROCM_PATCH} --ucx-cma-workaround=${UCX_CMA_WORKAROUND})"
+     "flags: --ucx-rocm-patch=${UCX_ROCM_PATCH} --ucx-cma-workaround=${UCX_CMA_WORKAROUND}" \
+     "--ucx-proto-workaround=${UCX_PROTO_WORKAROUND})"
 
 #
 # Install XPMEM
@@ -1988,6 +2044,14 @@ else
 # is invisible at build time, because the SH5 build hosts have no RDMA hardware
 # to exercise them. Catching that needs a post-configure check on HAVE_IB in
 # config.h, not this flag.
+#
+# Assertions and params-check are deliberately NOT re-enabled. They used to be
+# appended after contrib/configure-release had already passed --disable-assertions
+# --disable-params-check, and the later flags won, so every deployed module shipped
+# a UCX built with ENABLE_ASSERT=1 (confirm on an install with `ucx_info -b`). That
+# turns a recoverable protocol mismatch into a ucs_fatal_error abort and puts
+# argument validation on the per-call fast path. Build a separate tree with
+# --enable-assertions when debugging UCX itself.
 if [ "${BUILD_XPMEM}" == "1" ]; then
       UCX_CONFIGURE_COMMAND="../contrib/configure-release \
          --prefix=${UCX_PATH} \
@@ -1999,8 +2063,6 @@ if [ "${BUILD_XPMEM}" == "1" ]; then
          --enable-optimizations \
          --disable-logging \
          --disable-debug \
-         --enable-assertions \
-         --enable-params-check \
          --enable-examples \
          --without-go"
 else
@@ -2013,8 +2075,6 @@ else
          --enable-optimizations \
          --disable-logging \
          --disable-debug \
-         --enable-assertions \
-         --enable-params-check \
          --enable-examples \
          --without-go"
 fi
@@ -2589,12 +2649,25 @@ else
       echo "osc = ucx" | ${SUDO_OPENMPI} tee -a "${OPENMPI_PATH}"/etc/openmpi-mca-params.conf
       echo "coll_ucc_enable = 1" | ${SUDO_OPENMPI} tee -a "${OPENMPI_PATH}"/etc/openmpi-mca-params.conf
       echo "coll_ucc_priority = 100" | ${SUDO_OPENMPI} tee -a "${OPENMPI_PATH}"/etc/openmpi-mca-params.conf
+      # Both MI300A env workarounds land in mca_base_env_list, and OpenMPI honors
+      # ONE value for it, so accumulate and emit a single ";"-delimited line
+      # (";" is the default mca_base_env_list_delimiter) rather than two lines
+      # where the second would silently discard the first.
+      UCX_ENV_LIST=""
       if [[ "${APPLY_UCX_CMA_WORKAROUND}" == "1" ]]; then
          # ROCm >= 10.1 / AFAR >= 24 on MI300A: keep GPU-aware MPI off UCX's CMA
          # transport (process_vm_readv EFAULT on APU coherent buffers) by exporting
          # UCX_TLS=^cma to every rank; intra-node transfers use xpmem instead.
-         echo "openmpi: ROCm ${ROCM_VERSION} on MI300A -- baking mca_base_env_list = UCX_TLS=^cma into openmpi-mca-params.conf"
-         echo "mca_base_env_list = UCX_TLS=^cma" | ${SUDO_OPENMPI} tee -a "${OPENMPI_PATH}"/etc/openmpi-mca-params.conf
+         UCX_ENV_LIST="UCX_TLS=^cma"
+      fi
+      if [[ "${APPLY_UCX_PROTO_WORKAROUND}" == "1" ]]; then
+         # MI300A: UCX protocols v2 stalls the device-buffer rendezvous path
+         # (~88 ms vs 0.075 ms per 8 KB exchange). Select protocols v1 instead.
+         UCX_ENV_LIST="${UCX_ENV_LIST:+${UCX_ENV_LIST};}UCX_PROTO_ENABLE=n"
+      fi
+      if [ -n "${UCX_ENV_LIST}" ]; then
+         echo "openmpi: ROCm ${ROCM_VERSION} on MI300A -- baking mca_base_env_list = ${UCX_ENV_LIST} into openmpi-mca-params.conf"
+         echo "mca_base_env_list = ${UCX_ENV_LIST}" | ${SUDO_OPENMPI} tee -a "${OPENMPI_PATH}"/etc/openmpi-mca-params.conf
       fi
       cd ../..
       rm -rf openmpi-${OPENMPI_VERSION} openmpi-${OPENMPI_VERSION}.tar.bz2
@@ -2757,14 +2830,20 @@ if [[ "${DRY_RUN}" == "0" ]]; then
    fi
 
    # Note surfaced by `module show openmpi` (a whatis line) so users can see --
-   # and know how to override -- the UCX_TLS=^cma setting baked into
-   # openmpi-mca-params.conf above. Empty (blank line) when the workaround is
-   # not applied, i.e. on ROCm < 10.1 / AFAR < 24 or non-MI300A hardware.
+   # and know how to override -- whatever was baked into mca_base_env_list in
+   # openmpi-mca-params.conf above. Empty (blank line) when no workaround applied.
+   UCX_WORKAROUND_NOTE=""
+   if [[ "${APPLY_UCX_CMA_WORKAROUND}" == "1" ]]; then
+      UCX_WORKAROUND_NOTE="Note: this build sets UCX_TLS=^cma via mca_base_env_list in etc/openmpi-mca-params.conf (ROCm>=10.1 or AFAR>=24 on MI300A) to keep intra-node GPU-aware MPI off the UCX CMA transport, which EFAULTs on MI300A coherent buffers. Override by setting UCX_TLS in your environment."
+   fi
+   if [[ "${APPLY_UCX_PROTO_WORKAROUND}" == "1" ]]; then
+      UCX_WORKAROUND_NOTE="${UCX_WORKAROUND_NOTE:+${UCX_WORKAROUND_NOTE} }Note: this build sets UCX_PROTO_ENABLE=n via mca_base_env_list in etc/openmpi-mca-params.conf (MI300A) to select UCX protocols v1, because the protocols v2 rendezvous path stalls device-buffer transfers on this APU (~88 ms vs 0.075 ms per 8 KB exchange). Override by setting UCX_PROTO_ENABLE=y in your environment."
+   fi
    UCX_CMA_NOTE_LINE=""
    UCX_CMA_NOTE_TCL=""
-   if [[ "${APPLY_UCX_CMA_WORKAROUND}" == "1" ]]; then
-      UCX_CMA_NOTE_LINE='whatis("Note: this build sets UCX_TLS=^cma via mca_base_env_list in etc/openmpi-mca-params.conf (ROCm>=10.1 or AFAR>=24 on MI300A) to keep intra-node GPU-aware MPI off the UCX CMA transport, which EFAULTs on MI300A coherent buffers. Override by setting UCX_TLS in your environment.")'
-      UCX_CMA_NOTE_TCL='module-whatis "Note: this build sets UCX_TLS=^cma via mca_base_env_list in etc/openmpi-mca-params.conf (ROCm>=10.1 or AFAR>=24 on MI300A) to keep intra-node GPU-aware MPI off the UCX CMA transport, which EFAULTs on MI300A coherent buffers. Override by setting UCX_TLS in your environment."'
+   if [ -n "${UCX_WORKAROUND_NOTE}" ]; then
+      UCX_CMA_NOTE_LINE="whatis(\"${UCX_WORKAROUND_NOTE}\")"
+      UCX_CMA_NOTE_TCL="module-whatis \"${UCX_WORKAROUND_NOTE}\""
    fi
 
    # ── MPI_{C,CXX,F}FLAGS / MPI_{LD,FLD}FLAGS for compiler-agnostic builds ─
