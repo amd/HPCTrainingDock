@@ -917,10 +917,22 @@ OPENMPI_DEPS_BUILD_DIR=$(mktemp -d -t openmpi-deps-build.XXXXXX)
 # used to live in main_setup.sh's PKG_CLEAN_DIRS / PKG_CLEAN_MODS
 # tables for openmpi (drift-prone duplicate of the install layout
 # encoded here).
+# Run privileged when we can, unprivileged when we cannot. `${SUDO-sudo}` does
+# NOT do this: the default applies only when SUDO is UNSET, and the sudo-mode
+# resolution above sets it to the EMPTY STRING whenever the install path is
+# group-writable. Every cleanup below then ran as the invoking user and could
+# delete only what that user owned, leaving a half-removed install tree whose
+# modulefile still resolved -- users got a module with no bin/mpirun
+# (rocmplus-10.1.0 and -10.2.0, 2026-12-30). The sudo -n probe keeps this safe
+# for genuinely unprivileged installs, which fall back to a plain call.
+_ompi_priv() {
+   if sudo -n true 2>/dev/null; then sudo "$@"; else "$@"; fi
+}
+
 _openmpi_on_exit() {
    local rc=$?
-   [ -n "${OPENMPI_DEPS_BUILD_DIR:-}" ] && ${SUDO-sudo} rm -rf "${OPENMPI_DEPS_BUILD_DIR}"
-   [ -n "${OPENMPI_BUILD_DIR:-}" ]      && ${SUDO-sudo} rm -rf "${OPENMPI_BUILD_DIR}"
+   [ -n "${OPENMPI_DEPS_BUILD_DIR:-}" ] && _ompi_priv rm -rf "${OPENMPI_DEPS_BUILD_DIR}"
+   [ -n "${OPENMPI_BUILD_DIR:-}" ]      && _ompi_priv rm -rf "${OPENMPI_BUILD_DIR}"
    # attempted-but-failed markers (inventory 'F' glyph): persistent siblings
    # of the install dirs that survive the rm -rf below; cleared on success.
    # Inventory tracks openmpi/ucx/ucc/xpmem as separate rows. A marker is
@@ -936,9 +948,9 @@ _openmpi_on_exit() {
    [ "${UCC_BUILT_THIS_RUN:-0}" = "1" ]     && _built_pkgs="${_built_pkgs} ucc"
    [ "${OPENMPI_BUILT_THIS_RUN:-0}" = "1" ] && _built_pkgs="${_built_pkgs} openmpi"
    if [ ${rc} -ne 0 ]; then
-      ${SUDO-sudo} mkdir -p "${_ompi_marker_dir}" 2>/dev/null || true
+      _ompi_priv mkdir -p "${_ompi_marker_dir}" 2>/dev/null || true
       for _ompi_pkg in ${_built_pkgs}; do
-         ${SUDO-sudo} tee "${_ompi_marker_dir}/${_ompi_pkg}.FAILED" >/dev/null 2>/dev/null <<MARKER_EOF || true
+         _ompi_priv tee "${_ompi_marker_dir}/${_ompi_pkg}.FAILED" >/dev/null 2>/dev/null <<MARKER_EOF || true
 FAILED package: ${_ompi_pkg}
 ROCm SDK:        ${ROCM_PATH:-unknown}
 ROCm token:      ${ROCM_VERSION:-unknown}
@@ -948,7 +960,7 @@ Reason:          build exited rc=${rc}; partial install wiped (see log_openmpi_*
 MARKER_EOF
       done
    else
-      ${SUDO-sudo} rm -f "${_ompi_marker_dir}/openmpi.FAILED" \
+      _ompi_priv rm -f "${_ompi_marker_dir}/openmpi.FAILED" \
                           "${_ompi_marker_dir}/ucx.FAILED" \
                           "${_ompi_marker_dir}/ucc.FAILED" \
                           "${_ompi_marker_dir}/xpmem.FAILED"
@@ -962,12 +974,12 @@ MARKER_EOF
       # 5.0.10 UCX/UCC/XPMEM because the old cleanup rm'd all four paths
       # unconditionally plus the whole MODULE_PATH.
       local _removed=""
-      [ "${XPMEM_BUILT_THIS_RUN:-0}" = "1" ]   && { ${SUDO-sudo} rm -rf "${XPMEM_PATH}"; _removed="${_removed} xpmem"; }
-      [ "${UCX_BUILT_THIS_RUN:-0}" = "1" ]     && { ${SUDO-sudo} rm -rf "${UCX_PATH}";   _removed="${_removed} ucx"; }
-      [ "${UCC_BUILT_THIS_RUN:-0}" = "1" ]     && { ${SUDO-sudo} rm -rf "${UCC_PATH}";   _removed="${_removed} ucc"; }
+      [ "${XPMEM_BUILT_THIS_RUN:-0}" = "1" ]   && { _ompi_priv rm -rf "${XPMEM_PATH}"; _removed="${_removed} xpmem"; }
+      [ "${UCX_BUILT_THIS_RUN:-0}" = "1" ]     && { _ompi_priv rm -rf "${UCX_PATH}";   _removed="${_removed} ucx"; }
+      [ "${UCC_BUILT_THIS_RUN:-0}" = "1" ]     && { _ompi_priv rm -rf "${UCC_PATH}";   _removed="${_removed} ucc"; }
       if [ "${OPENMPI_BUILT_THIS_RUN:-0}" = "1" ]; then
-         ${SUDO-sudo} rm -rf "${OPENMPI_PATH}"
-         [ -n "${OPENMPI_MODULEFILE:-}" ] && ${SUDO-sudo} rm -f "${OPENMPI_MODULEFILE}"
+         _ompi_priv rm -rf "${OPENMPI_PATH}"
+         [ -n "${OPENMPI_MODULEFILE:-}" ] && _ompi_priv rm -f "${OPENMPI_MODULEFILE}"
          _removed="${_removed} openmpi(+modulefile)"
       fi
       echo "[openmpi fail-cleanup] rc=${rc}: removed partial installs built this run:${_removed:- none (all components pre-existing/skipped)}"
@@ -2389,7 +2401,24 @@ if [[ -d "${OPENMPI_PATH}" ]] && [[ "${REPLACE_OPENMPI}" == "0" ]] ; then
 else
    OPENMPI_BUILT_THIS_RUN=1
    if [[ -d "${OPENMPI_PATH}" ]] && [[ "${REPLACE_OPENMPI}" != "0" ]] ; then
-      ${SUDO_OPENMPI} rm -rf "${OPENMPI_PATH}"
+      # A prior install here is not necessarily owned by whoever is reinstalling:
+      # the sudo-mode resolution leaves SUDO_OPENMPI empty whenever the parent is
+      # group-writable, so a tree laid down earlier by `admin` (or another
+      # sysadmin) makes this rm fail partway. Under set -e that killed the whole
+      # run before OpenMPI was even configured, and the EXIT trap then could not
+      # finish the delete either, leaving a husk that still shadowed the
+      # modulefile (rocmplus-7.14.1 / -10.1.0 / -10.2.0, 2026-12-30). Retry with
+      # privilege, and if even that fails say whose files are in the way instead
+      # of dying with a bare rc=1 and 2000 lines of "Permission denied".
+      if ! ${SUDO_OPENMPI} rm -rf "${OPENMPI_PATH}" 2>/dev/null; then
+         if ! _ompi_priv rm -rf "${OPENMPI_PATH}"; then
+            echo "ERROR: cannot remove the previous install at ${OPENMPI_PATH}" >&2
+            echo "       owner: $(stat -c '%U:%G' "${OPENMPI_PATH}" 2>/dev/null || echo unknown);" \
+                 "running as: $(id -un). Remove it with an account that owns it," >&2
+            echo "       then re-run. Leaving it in place would shadow the modulefile." >&2
+            exit 1
+         fi
+      fi
    fi
    if [[ "$USE_CACHE_BUILD" == "1" ]] && [[ -f "${CACHE_FILES}"/openmpi-${OPENMPI_VERSION}-ucc-${UCC_VERSION}-ucx-${UCX_VERSION}${XPMEM_STRING}.tgz ]]; then
       echo ""
