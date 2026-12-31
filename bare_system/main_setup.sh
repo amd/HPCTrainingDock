@@ -1740,8 +1740,48 @@ run_and_log_versioned() {
 # want sacct + the slurm log to clearly mark which versions had package
 # failures. SKIPPED alone does NOT force non-zero -- the chain ran
 # cleanly given the constraint imposed by the actual FAILED package.
+# ── Install-permission normalization ───────────────────────────────────
+# Every setup script's --replace path does `rm -rf <prior install>`, and that
+# needs write+execute on EVERY directory it descends into. Each script's
+# pick_sudo_for() probe only writes a test file at the TOP of the install dir,
+# so a tree that is group-writable at the top but holds one 755 subdirectory
+# further down makes the removal fail partway; under `set -e` that kills the
+# run and leaves a half-deleted husk whose modulefile still resolves. Seen
+# 2026-12-30/31 on openmpi, and again on umpire, heffte, netcdf and hypre.
+#
+# A umask does not prevent this: installers that pass an explicit
+# `install -d -m 755` override both the 002 umask and the setgid bit inherited
+# from the parent, which is why today's own installs left ~400 non-group-
+# writable directories per tree. So normalize after the fact -- put everything
+# this run created into the shared install group and make its directories
+# group-writable and setgid, so the next reinstall can delete it without
+# needing privilege at all.
+#
+# Scoped by -newer "${PERM_NORM_MARKER}": one tree walk at the end of the run
+# rather than one per package.
+normalize_install_perms() {
+   local grp="${SWINSTALL_GROUP:-aac6-swinstall}" d S=""
+   [[ -n "${PERM_NORM_MARKER:-}" && -e "${PERM_NORM_MARKER}" ]] || return 0
+   getent group "${grp}" >/dev/null 2>&1 || { rm -f -- "${PERM_NORM_MARKER}"; return 0; }
+   if sudo -n true 2>/dev/null; then S=sudo; fi
+   echo ""
+   echo "=== normalizing install permissions (group ${grp}; dirs g+rwxs, o-w) ==="
+   for d in "${ROCMPLUS:-}" "${TOP_MODULE_PATH:-}"; do
+      [[ -n "${d}" && -d "${d}" ]] || continue
+      find "${d}" -newer "${PERM_NORM_MARKER}" -print0 2>/dev/null \
+         | xargs -0 -r ${S} chgrp "${grp}" 2>/dev/null
+      find "${d}" -newer "${PERM_NORM_MARKER}" -type d -print0 2>/dev/null \
+         | xargs -0 -r ${S} chmod g+rwxs,o-w 2>/dev/null
+      find "${d}" -newer "${PERM_NORM_MARKER}" -type f -print0 2>/dev/null \
+         | xargs -0 -r ${S} chmod g+rw,o-w 2>/dev/null
+      echo "    normalized under ${d}"
+   done
+   rm -f -- "${PERM_NORM_MARKER}"
+}
+
 final_summary() {
    local saved_rc=$?
+   normalize_install_perms || true
    # Clean up the self-copy from the top-of-file guard, if any.
    # Folded in here (rather than as a separate EXIT trap) because bash
    # `trap ... EXIT` would replace this trap, not chain. Done first so
@@ -1909,6 +1949,11 @@ if [ "${ROCMPLUS_FLAVOR}" = "cray" ]; then
    ROCMPLUS_SUFFIX="cray-${ROCMPLUS_SUFFIX}"
 fi
 ROCMPLUS="${TOP_INSTALL_PATH}/rocmplus-${ROCMPLUS_SUFFIX}"
+
+# Reference point for normalize_install_perms() in the EXIT trap: anything
+# under ROCMPLUS / TOP_MODULE_PATH newer than this was created by this run.
+# Created here because ROCMPLUS is only known now, and no package has run yet.
+PERM_NORM_MARKER=$(mktemp -t permnorm.XXXXXX 2>/dev/null) || PERM_NORM_MARKER=""
 
 # ── Bring the destination rocmplus-<v> modulefile dir to the front of ─
 # MODULEPATH so freshly-built modules win over any pre-existing copies

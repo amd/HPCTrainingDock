@@ -180,9 +180,15 @@ USE_CACHE_BUILD=1
 #   separate MI300A rendezvous stall, which is NOT the CMA/memtype bug and is not
 #   fixed by the patch. auto (default) = MI300A hardware with UCX < 1.23.0 (any
 #   ROCm version); 1 = force on; 0 = never.
+# --ucx-rc-verbs-workaround: add rc_verbs to the UCX_TLS exclusion list for the
+#   "endpoint reconfiguration not supported yet" abort on the Broadcom-RoCE
+#   MI300A nodes. auto (default) = MI300A with bnxt_re present; 1 = force on;
+#   0 = never. It costs ~4.6x on large host inter-node messages but buys back
+#   GPU-aware MPI, which aborts outright without it -- see the decision block.
 UCX_ROCM_PATCH=auto
 UCX_CMA_WORKAROUND=0
 UCX_PROTO_WORKAROUND=auto
+UCX_RC_VERBS_WORKAROUND=auto
 # Whether a UCX configured without IB/RoCE transports is fatal. Default 0 warns,
 # because this script also builds on sites with no RDMA hardware at all. Set to 1
 # on a cluster whose MPI fabric is RoCE/IB, where a TCP-only UCX is a silent
@@ -293,6 +299,7 @@ usage()
     echo "  --ucx-rocm-patch [ auto|0|1 ] apply PR openucx/ucx#11887 (ROCm bistro memory-hook fix) to the UCX build; auto=apply on ROCm>=10.1/AFAR>=24 with UCX 1.19.1, default $UCX_ROCM_PATCH"
     echo "  --ucx-cma-workaround [ 0|1|auto ] old UCX_TLS=^cma env workaround (superseded by --ucx-rocm-patch); auto=ROCm>=10.1/AFAR>=24 on MI300A, default $UCX_CMA_WORKAROUND"
     echo "  --ucx-proto-workaround [ 0|1|auto ] bake UCX_PROTO_ENABLE=n for the MI300A rendezvous stall; auto=MI300A hardware with UCX<1.23.0, default $UCX_PROTO_WORKAROUND"
+    echo "  --ucx-rc-verbs-workaround [ 0|1|auto ] add rc_verbs to UCX_TLS exclusions for the bnxt_re endpoint-reconfiguration abort (COSTS RoCE); auto=MI300A with bnxt_re, default $UCX_RC_VERBS_WORKAROUND"
     echo "  --ucx-require-verbs [ 0|1 ] treat a UCX configured without IB/RoCE transports as fatal instead of a warning, default $UCX_REQUIRE_VERBS"
     echo "  --xpmem-path default ${INSTALL_PATH}/xpmem-${XPMEM_VERSION}"
     echo "  --xpmem-version [VERSION] default $XPMEM_VERSION"
@@ -469,6 +476,11 @@ do
       "--ucx-proto-workaround")
           shift
           UCX_PROTO_WORKAROUND=${1}
+          reset-last
+          ;;
+      "--ucx-rc-verbs-workaround")
+          shift
+          UCX_RC_VERBS_WORKAROUND=${1}
           reset-last
           ;;
       "--ucx-require-verbs")
@@ -1142,13 +1154,64 @@ case "${UCX_PROTO_WORKAROUND}" in
       ;;
 esac
 
-unset _ucx_cma_version_hit _ucx_is_mi300a _ucx_proto_affected
+# (6) UCX_TLS=^rc_verbs decision. On the SMC MI300A nodes (five Broadcom bnxt_re
+# RoCE ports) a 4-rank GPU-aware OpenMP run aborts in UCX wireup with
+# "wireup.c:2081 Fatal: endpoint reconfiguration not supported yet": the lane set
+# the endpoint was first wired with stops matching what a later operation needs,
+# and UCX cannot re-wire. Measured boundaries (2026-12-31):
+#   - the lane is rc_verbs specifically: ^rc_verbs PASSes, ^ud_verbs still FAILs;
+#   - hardware, with GPU arch held constant: smc300a (gfx942, 5x bnxt_re) FAILs,
+#     sh5 (gfx942, no RDMA devices) PASSes; MI250 (gfx90a, mlx5) also PASSes;
+#   - scale: 2 ranks PASS, 4 ranks FAIL;
+#   - not version-introduced: UCX 1.19.1 and 1.22.0 builds fail alike, and neither
+#     PR #11887 nor UCX_PROTO_ENABLE=n changes it.
+# It is a general UCX limitation rather than a Broadcom bug -- the same abort is
+# reachable on sh5 and MI250 by removing rocm_ipc -- so the real fix is upstream.
+#
+# DEFAULT AUTO-ON, decided on measurement rather than on "RoCE is precious":
+#   - rc_verbs carries no GPU traffic on these NICs as shipped. An inter-node Isend
+#     from a hipMalloc buffer dies in ib_md.c:308 with "ibv_reg_mr(...) failed:
+#     Bad address" / "failed to register address (rocm) on md[4]=bnxt_re0"; host
+#     buffers register fine. UCX_ROCM_COPY_DMABUF=y (off by default) fixes THAT
+#     and gives ~17 GB/s device-to-device between nodes, but does not touch the
+#     wireup abort -- the two are independent, and dmabuf is worth enabling on its
+#     own merits once the abort is fixed upstream.
+#   - that bandwidth is the whole cost: 8 MB host exchange between two SMC nodes
+#     is 0.385 ms with rc_verbs and 1.65-1.89 ms without (~4.6x). Below ~8 KB
+#     excluding it is actually faster (0.019 vs 0.054 ms).
+#   - the abort is intermittent, ~7/8 runs, so judge candidates over repeats, not
+#     one run. Over 8 repeats of the 4-rank case: baseline 7/8 fail, ^rc_verbs
+#     0/8, UCX_MAX_RNDV_LANES=1 7/8 (it is NOT a fix; a single lucky pass made it
+#     look like one), UCX_ROCM_COPY_DMABUF=y 8/8.
+#   - the asymmetry decides it: with the exclusion baked in, a host-memory code
+#     that wants RoCE back just sets UCX_TLS (the modulefile note says so); without
+#     it, a GPU-aware job aborts inside UCX wireup with no indication of a remedy.
+# Pass --ucx-rc-verbs-workaround 0 on sites that prefer the bandwidth.
+_ucx_has_bnxt_re=0
+for _ucx_ib_dev in /sys/class/infiniband/*; do
+   case "$(basename "${_ucx_ib_dev}")" in bnxt_re*) _ucx_has_bnxt_re=1 ;; esac
+done
+unset _ucx_ib_dev
+APPLY_UCX_RC_VERBS_WORKAROUND=0
+case "${UCX_RC_VERBS_WORKAROUND}" in
+   1) APPLY_UCX_RC_VERBS_WORKAROUND=1 ;;
+   0) APPLY_UCX_RC_VERBS_WORKAROUND=0 ;;
+   *) # auto
+      if [ "${_ucx_is_mi300a}" -eq 1 ] && [ "${_ucx_has_bnxt_re}" -eq 1 ]; then
+         APPLY_UCX_RC_VERBS_WORKAROUND=1
+      fi
+      ;;
+esac
+
+unset _ucx_cma_version_hit _ucx_is_mi300a _ucx_proto_affected _ucx_has_bnxt_re
 echo "openmpi: UCX MI300A mitigations -> patch(openucx#11887)=${APPLY_UCX_ROCM_PATCH}" \
      "cma-workaround=${APPLY_UCX_CMA_WORKAROUND}" \
      "proto-workaround=${APPLY_UCX_PROTO_WORKAROUND}" \
+     "rc-verbs-workaround=${APPLY_UCX_RC_VERBS_WORKAROUND}" \
      "(ROCM_VERSION=${ROCM_VERSION}, UCX=${UCX_VERSION}, module=${ROCM_MODULE_NAME:-?}," \
      "flags: --ucx-rocm-patch=${UCX_ROCM_PATCH} --ucx-cma-workaround=${UCX_CMA_WORKAROUND}" \
-     "--ucx-proto-workaround=${UCX_PROTO_WORKAROUND})"
+     "--ucx-proto-workaround=${UCX_PROTO_WORKAROUND}" \
+     "--ucx-rc-verbs-workaround=${UCX_RC_VERBS_WORKAROUND})"
 
 #
 # Install XPMEM
@@ -2683,11 +2746,24 @@ else
       # (";" is the default mca_base_env_list_delimiter) rather than two lines
       # where the second would silently discard the first.
       UCX_ENV_LIST=""
+      # Two of the three workarounds are UCX_TLS exclusions, and UCX honors ONE
+      # UCX_TLS value, so collect them into a single "^a,b" list rather than
+      # emitting two entries where the second would win outright.
+      UCX_TLS_EXCLUDE=""
       if [[ "${APPLY_UCX_CMA_WORKAROUND}" == "1" ]]; then
          # ROCm >= 10.1 / AFAR >= 24 on MI300A: keep GPU-aware MPI off UCX's CMA
-         # transport (process_vm_readv EFAULT on APU coherent buffers) by exporting
-         # UCX_TLS=^cma to every rank; intra-node transfers use xpmem instead.
-         UCX_ENV_LIST="UCX_TLS=^cma"
+         # transport (process_vm_readv EFAULT on APU coherent buffers); intra-node
+         # transfers use xpmem instead.
+         UCX_TLS_EXCLUDE="cma"
+      fi
+      if [[ "${APPLY_UCX_RC_VERBS_WORKAROUND}" == "1" ]]; then
+         # bnxt_re MI300A nodes: drop the rc_verbs lanes whose presence makes UCX
+         # hit "endpoint reconfiguration not supported yet" in 4-rank GPU-aware
+         # runs. This gives up RoCE, so it is opt-in (see the decision block).
+         UCX_TLS_EXCLUDE="${UCX_TLS_EXCLUDE:+${UCX_TLS_EXCLUDE},}rc_verbs"
+      fi
+      if [ -n "${UCX_TLS_EXCLUDE}" ]; then
+         UCX_ENV_LIST="UCX_TLS=^${UCX_TLS_EXCLUDE}"
       fi
       if [[ "${APPLY_UCX_PROTO_WORKAROUND}" == "1" ]]; then
          # MI300A: UCX protocols v2 stalls the device-buffer rendezvous path
@@ -2867,6 +2943,9 @@ if [[ "${DRY_RUN}" == "0" ]]; then
    fi
    if [[ "${APPLY_UCX_PROTO_WORKAROUND}" == "1" ]]; then
       UCX_WORKAROUND_NOTE="${UCX_WORKAROUND_NOTE:+${UCX_WORKAROUND_NOTE} }Note: this build sets UCX_PROTO_ENABLE=n via mca_base_env_list in etc/openmpi-mca-params.conf (MI300A) to select UCX protocols v1, because the protocols v2 rendezvous path stalls device-buffer transfers on this APU (~88 ms vs 0.075 ms per 8 KB exchange). Override by setting UCX_PROTO_ENABLE=y in your environment."
+   fi
+   if [[ "${APPLY_UCX_RC_VERBS_WORKAROUND}" == "1" ]]; then
+      UCX_WORKAROUND_NOTE="${UCX_WORKAROUND_NOTE:+${UCX_WORKAROUND_NOTE} }Note: this build excludes rc_verbs via UCX_TLS in etc/openmpi-mca-params.conf, because the bnxt_re RoCE lanes make 4-rank GPU-aware runs abort in UCX wireup with 'endpoint reconfiguration not supported yet'. RoCE is therefore NOT used, which slows multi-node jobs. Override by setting UCX_TLS in your environment."
    fi
    UCX_CMA_NOTE_LINE=""
    UCX_CMA_NOTE_TCL=""
